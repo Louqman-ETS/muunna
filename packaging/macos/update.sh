@@ -91,9 +91,12 @@ $app/Contents/MacOS/Muunna --update
 check "nothing is asked on the network" [ "$(wc -l < dist/server.txt)" = "$asked" ]
 
 echo "--- a file that is not the right one"
+diag() { echo "DIAG $1"; date; cat dist/server.txt | sed 's/^/  srv /'; ls -laT "$folder" | sed 's/^/  dir /'; echo "  next $(cat "$folder/next.txt" 2>/dev/null) now $(date +%s)"; ps axo pid,ppid,lstart,command | grep -iE "muunna|update-server" | grep -v "grep\|runner/work" | cut -c1-170 | sed 's/^/  ps /'; lsof "$HOME/Library/Application Support/Muunna/"*.lock 2>/dev/null | sed 's/^/  lock /'; curl -s -o /dev/null -w "  curl %{http_code}\n" --max-time 5 "http://127.0.0.1:8127/releases?per_page=20"; }
+diag before
 old; again; rm -f "$folder/ready.txt"
 serve wrong
 $app/Contents/MacOS/Muunna --update
+diag after-wrong
 check "is never installed" [ "$(now)" = 0.0.1 ]
 tail -4 dist/server.txt
 log show --last 4m --style compact --predicate 'eventMessage CONTAINS[c] "muunna" AND (eventMessage CONTAINS "kTCCServiceSystemPolicyAppBundles" OR eventMessage CONTAINS "prevented")' | tail -8 | cut -c1-300
@@ -112,8 +115,11 @@ cp "target/$target/release/muunna-app" /tmp/old.app/Contents/MacOS/Muunna
 codesign --force --sign - /tmp/old.app
 old; again; rm -f "$folder/ready.txt"; serve
 check "the published $last is installed" [ "v$(now)" = "$last" ]
+diag before-last
 open -a $app
+sleep 8; diag during
 check "the new version is downloaded" wait_for test -f "$folder/ready.txt"
+diag after-last
 sleep 1
 osascript -e 'tell application "Muunna" to quit'
 check "$last becomes $version when it is left" wait_for is_new
