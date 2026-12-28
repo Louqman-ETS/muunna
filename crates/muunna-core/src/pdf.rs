@@ -21,12 +21,19 @@ pub fn render_pages<F>(pdf: &Pdf, dpi: f32, cancelled: &(dyn Fn() -> bool + Sync
 where
     F: Fn(usize, image::RgbaImage) -> Result<()> + Sync,
 {
+    render_some(pdf, &(0..pdf.pages().len()).collect::<Vec<_>>(), dpi, cancelled, sink)
+}
+
+pub fn render_some<F>(pdf: &Pdf, wanted: &[usize], dpi: f32, cancelled: &(dyn Fn() -> bool + Sync), sink: F) -> Result<()>
+where
+    F: Fn(usize, image::RgbaImage) -> Result<()> + Sync,
+{
     use rayon::prelude::*;
-    let count = pdf.pages().len();
+    let count = wanted.len();
     let threads = rayon::current_num_threads().max(1);
     // Neighbouring pages share fonts, so each worker takes a run of pages and keeps its cache.
     let chunk = count.div_ceil(threads * 2).max(1);
-    (0..count).collect::<Vec<_>>().par_chunks(chunk).try_for_each(|pages| {
+    wanted.par_chunks(chunk).try_for_each(|pages| {
         let cache = hayro::RenderCache::new();
         for &i in pages {
             if cancelled() {

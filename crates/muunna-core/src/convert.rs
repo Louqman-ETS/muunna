@@ -301,7 +301,7 @@ impl Drop for Pending {
     }
 }
 
-fn save(out: &Path, bytes: &[u8]) -> Result<PathBuf> {
+pub(crate) fn save(out: &Path, bytes: &[u8]) -> Result<PathBuf> {
     let p = Pending::new(out)?;
     std::fs::write(&p.tmp, bytes)?;
     p.commit()
