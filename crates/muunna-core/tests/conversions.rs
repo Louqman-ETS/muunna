@@ -130,6 +130,7 @@ fn spreadsheets_keep_their_values() {
         let a = d.run(&csv, mid).unwrap();
         let b = d.run(&a, Format::Csv).unwrap();
         let text = std::fs::read_to_string(b).unwrap();
+        assert!(text.starts_with('\u{feff}'), "{mid:?}");
         let lines: Vec<&str> = text.trim_start_matches('\u{feff}').lines().collect();
         assert_eq!(lines[1], "Élodie,1234.5,007,2026-01-31", "{mid:?}");
         assert!(lines[2].starts_with("\"Dupont, Jean\",-3,12"), "{mid:?}: {}", lines[2]);
