@@ -99,6 +99,18 @@ fn structure_survives_word_and_opendocument() {
 }
 
 #[test]
+fn markdown_preserves_a_trailing_backslash() {
+    let d = Dir::new("path");
+    let txt = d.put("path.txt", r"C:\temp\");
+    let md = d.run(&txt, Format::Markdown).unwrap();
+    let back = std::fs::read_to_string(d.run(&md, Format::Text).unwrap()).unwrap();
+    assert!(back.trim_end().ends_with(r"C:\temp\"), "{back}");
+    let html = d.put("end.html", "<p>A<br>&nbsp;</p>");
+    let md = std::fs::read_to_string(d.run(&html, Format::Markdown).unwrap()).unwrap();
+    assert!(md.trim_end().ends_with('A'), "{md}");
+}
+
+#[test]
 fn every_picture_pair_keeps_the_size() {
     let d = Dir::new("pictures");
     let img = image::RgbImage::from_fn(97, 61, |x, y| image::Rgb([(x * 2) as u8, (y * 4) as u8, 90]));
