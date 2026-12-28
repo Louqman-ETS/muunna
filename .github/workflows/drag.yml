@@ -1,32 +1,23 @@
 name: Window drag
-# Compares how windows follow the mouse: the last release, a build of a run, and two programs of Windows.
-on:
-  workflow_dispatch:
-    inputs:
-      run: { type: string, description: "Run of Build whose installer to measure" }
-permissions:
-  contents: read
-  actions: read
+on: { workflow_dispatch: {} }
+permissions: { contents: read }
 jobs:
-  drag:
+  trial:
     runs-on: windows-latest
-    timeout-minutes: 12
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      - name: Measure
-        shell: powershell
+      - shell: powershell
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
-          $app = "$env:LOCALAPPDATA\Programs\Kimia\Kimia.exe"
-          function Install($file) { Start-Process $file '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait }
-          function Follow($name) { ./packaging/windows/drag.ps1 -Exe $app -Name $name }
-          ./packaging/windows/drag.ps1 -Exe notepad.exe -Title Notepad -Name 'Notepad '
-          gh release download v0.1.0 -p '*.exe' -D old
-          Install (Get-ChildItem old\*.exe).FullName
-          Follow 'before  '
-          if ("${{ inputs.run }}") {
-            gh run download ${{ inputs.run }} -n Kimia-Windows -D new
-            Install (Get-ChildItem new\*.exe).FullName
-            Follow 'after   '
-            ./packaging/windows/drag.ps1 -Exe notepad.exe -Title Notepad -Name 'Notepad '
-          }
+          . ./packaging/windows/consoles.ps1
+          Get-ItemProperty HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System | Select-Object EnableLUA, ConsentPromptBehaviorAdmin | Format-List
+          [Environment]::OSVersion.VersionString
+          'control: ' + ((Watch 3 { Start-Process cmd '/c timeout 1' }) -join ' ; ')
+          gh release download v0.2.0 -p '*.exe' -D old
+          $f = "$env:LOCALAPPDATA\Programs\Kimia"
+          'install: ' + ((Watch 1 { Start-Process (Get-ChildItem old\*.exe).FullName '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait }) -join ' ; ')
+          'first start: ' + ((Watch 6 { Start-Process "$f\Kimia.exe" }) -join ' ; ')
+          'conversion: ' + ((Watch 4 { Start-Process "$f\Kimia.exe" "--convert pdf `"$pwd\samples\guide.md`"" }) -join ' ; ')
+          'short menu, as administrator: ' + ((Watch 15 { Start-Process powershell.exe "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$f\menu.ps1`"" -WindowStyle Hidden }) -join ' ; ')
+          'short menu, second start asked for by the script: ' + ((Watch 15 { Start-Process powershell -Verb RunAs -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$f\menu.ps1`" -Folder `"$f`"" }) -join ' ; ')
