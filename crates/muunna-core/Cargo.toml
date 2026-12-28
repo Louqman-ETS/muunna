@@ -9,15 +9,21 @@ license.workspace = true
 calamine = "0.41.0"
 csv = "1.4.0"
 encoding_rs = "0.8.44"
+fast-ssim2 = { version = "0.10.1", features = ["rayon"] }
 flate2 = "1.2.0"
 hayro = "0.10"
 html5ever = "0.40.1"
 image = { version = "0.25.10", default-features = false, features = ["avif", "bmp", "gif", "ico", "jpeg", "png", "pnm", "qoi", "rayon", "tga", "tiff", "webp"] }
 jpeg-encoder = "0.7.1"
 krilla = "0.8.2"
+libdeflater = "1.27.1"
+lopdf = { version = "0.48.0", default-features = false, features = ["rayon"] }
 markup5ever_rcdom = "0.40.1"
+mozjpeg-sys = { version = "2.2.3", default-features = false, features = ["parallel", "unwinding", "nasm_simd"] }
+oxipng = { version = "10", default-features = false, features = ["parallel"] }
 percent-encoding = "2.3.2"
 pulldown-cmark = "0.13.6"
+quantizr = "1.4"
 rayon = "1.12.0"
 resvg = "0.51.0"
 roxmltree = "0.21.3"
