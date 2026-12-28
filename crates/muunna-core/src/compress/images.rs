@@ -36,15 +36,18 @@ pub fn likeness(a: &[u8], b: &[u8], size: (usize, usize)) -> Option<f64> {
 }
 
 /// Lowest quality that still looks the same, or nothing if none does.
-fn search(low: u8, high: u8, mut score: impl FnMut(u8) -> Result<f64>, stop: &(dyn Fn() -> bool + Sync)) -> Result<Option<u8>> {
+pub fn search(low: u8, high: u8, target: f64, mut score: impl FnMut(u8) -> Result<f64>, stop: &(dyn Fn() -> bool + Sync)) -> Result<Option<u8>> {
     let (mut low, mut high, mut found) = (low, high, None);
     while low <= high {
         if stop() {
             return Err(Error::Cancelled);
         }
         let q = low + (high - low) / 2;
-        if score(q)? >= TARGET {
+        if score(q)? >= target {
             found = Some(q);
+            if q == 0 {
+                break;
+            }
             high = q - 1;
         } else {
             low = q + 1;
@@ -101,7 +104,7 @@ fn lossy(full: &jpeg::Planes, head: &jpeg::Head, before: usize, stop: &(dyn Fn()
     let sample = full.sample(256, 4, 4);
     let piece = sample.as_ref().unwrap_or(full);
     let meter = Meter::new(&piece.rgb(), (piece.width, piece.height)).ok_or_else(|| invalid("JPEG"))?;
-    let found = search(50, 95, |q| Ok(meter.score(&jpeg::attempt(piece, q)?.rgb())), stop)?;
+    let found = search(50, 95, TARGET, |q| Ok(meter.score(&jpeg::attempt(piece, q)?.rgb())), stop)?;
     let Some(mut quality) = found else { return Ok(None) };
     let whole = sample.is_some().then(|| full.rgb());
     // The pieces speak for the whole, save for pictures that are plain all over: these need more.
@@ -308,6 +311,7 @@ fn webp(data: &[u8], stop: &(dyn Fn() -> bool + Sync)) -> Result<Option<Vec<u8>>
         let found = search(
             50,
             96,
+            TARGET,
             |q| {
                 config.quality = q as f32;
                 let made = write(&config)?;

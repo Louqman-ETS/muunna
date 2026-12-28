@@ -128,14 +128,30 @@ pub fn office(src: &Path, to: Format, cancelled: &dyn Fn() -> bool) -> Result<Ve
     std::fs::read(tmp.0.join("out").join(format!("in.{}", to.ext()))).map_err(|_| Error::Other("LibreOffice could not read this file".into()))
 }
 
+/// FFmpeg on one file: what goes before the input, then what goes after.
+pub fn ffmpeg_run(before: &[String], src: &Path, args: &[String], out: &Path, cancelled: &dyn Fn() -> bool) -> Result<()> {
+    let mut c = command(ffmpeg().ok_or(Error::MissingTool("FFmpeg"))?);
+    // Playlists inside a file must not make FFmpeg open the network.
+    c.args(["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-protocol_whitelist", "file,pipe,crypto,data"]);
+    c.args(before).arg("-i").arg(src).args(args).arg(out);
+    wait(c, "FFmpeg", cancelled)
+}
+
+/// What FFmpeg knows about a file, from the program that comes with it.
+pub fn ffprobe(src: &Path, _cancelled: &dyn Fn() -> bool) -> Result<serde_json::Value> {
+    let exe = ffmpeg().ok_or(Error::MissingTool("FFmpeg"))?;
+    let beside = exe.with_file_name(if cfg!(windows) { "ffprobe.exe" } else { "ffprobe" });
+    let mut c = command(&beside);
+    c.args(["-v", "error", "-protocol_whitelist", "file,pipe,crypto,data", "-show_format", "-show_streams", "-of", "json"]).arg(src);
+    let o = c.stdin(Stdio::null()).output().map_err(|_| Error::MissingTool("FFmpeg"))?;
+    serde_json::from_slice(&o.stdout).map_err(crate::invalid)
+}
+
 pub fn media(src: &Path, out: &Path, to: Format, quality: u8, cancelled: &dyn Fn() -> bool) -> Result<()> {
     use crate::Kind;
-    let exe = ffmpeg().ok_or(Error::MissingTool("FFmpeg"))?;
-    let mut c = command(exe);
-    // Playlists inside a file must not make FFmpeg open the network.
-    c.args(["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-protocol_whitelist", "file,pipe,crypto,data", "-i"]).arg(src);
+    let mut all: Vec<String> = Vec::new();
     if to.kind() == Kind::Audio {
-        c.arg("-vn");
+        all.push("-vn".into());
     }
     // 0..100 to a constant quality for the video encoders.
     let crf = (40 - quality.min(100) as i32 * 22 / 100).to_string();
@@ -155,7 +171,7 @@ pub fn media(src: &Path, out: &Path, to: Format, quality: u8, cancelled: &dyn Fn
             "-movflags", "+faststart",
         ],
     };
-    c.args(args);
+    all.extend(args.into_iter().map(String::from));
     let muxer = match to {
         Format::Mkv => Some("matroska"),
         Format::Mov => Some("mov"),
@@ -164,10 +180,9 @@ pub fn media(src: &Path, out: &Path, to: Format, quality: u8, cancelled: &dyn Fn
         f => Some(f.ext()),
     };
     if let Some(m) = muxer {
-        c.args(["-f", m]);
+        all.extend(["-f".into(), m.into()]);
     }
-    c.arg(out);
-    wait(c, "FFmpeg", cancelled)
+    ffmpeg_run(&[], src, &all, out, cancelled)
 }
 
 /// Decodes HEIC and AVIF with the codecs of the operating system.
