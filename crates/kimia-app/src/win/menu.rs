@@ -64,7 +64,7 @@ pub fn register() -> Result<()> {
             for (i, (t, _)) in to.iter().take(MOST).enumerate() {
                 // Windows sorts the entries by key name.
                 let k = format!("{root}\\shell\\{i:02}{}", t.ext());
-                set(&k, Some("MUIVerb"), t.label())?;
+                set(&k, Some("MUIVerb"), text::format(*t))?;
                 set(&k, Some("MultiSelectModel"), "Player")?;
                 set(&format!("{k}\\command"), None, &format!("\"{exe}\" --convert {} \"%1\"", t.ext()))?;
             }

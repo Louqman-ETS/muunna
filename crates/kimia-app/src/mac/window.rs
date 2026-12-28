@@ -424,7 +424,7 @@ impl Window {
 
         v.formats.removeAllItems();
         for c in &m.choices {
-            v.formats.addItemWithTitle(&ns(c.0.label()));
+            v.formats.addItemWithTitle(&ns(text::format(c.0)));
         }
         if let Some(i) = m.choices.iter().position(|c| Some(c.0) == m.target) {
             v.formats.selectItemAtIndex(i as isize);

@@ -97,7 +97,7 @@ impl IExplorerCommand_Impl for Command_Impl {
     fn GetTitle(&self, _: Ref<IShellItemArray>) -> Result<PWSTR> {
         copy(match self.entry {
             Entry::Root => text::convert(),
-            Entry::To(f) => f.label(),
+            Entry::To(f) => text::format(f),
             Entry::More => text::more(),
             Entry::Separator => "",
         })

@@ -86,9 +86,8 @@ mod mac {
         let sub = NSMenu::new(mtm);
         for t in to {
             let tag = Format::ALL.iter().position(|f| *f == t).map_or(-1, |i| i as isize);
-            sub.addItem(&item(t.label(), tag));
+            sub.addItem(&item(text::format(t), tag));
         }
-        sub.addItem(&NSMenuItem::separatorItem(mtm));
         sub.addItem(&item(text::more(), -1));
         let menu = NSMenu::new(mtm);
         let holder = NSMenuItem::new(mtm);

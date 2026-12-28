@@ -253,7 +253,7 @@ impl Main {
             Button::new().grid_column(2).is_enabled(!m.running).on_click(context.message(Msg::Clear)).content(text::clear()),
         ));
 
-        let labels: Vec<String> = m.choices.iter().map(|c| c.0.label().to_string()).collect();
+        let labels: Vec<String> = m.choices.iter().map(|c| text::format(c.0).to_string()).collect();
         let selected = m.choices.iter().position(|c| Some(c.0) == m.target);
         let folder = DropDownButton::new().is_enabled(!m.running).content(m.folder_name()).menu(Menu::new(
             [MenuItem::item("beside", text::beside()), MenuItem::item("folder", text::choose_folder())],

@@ -1,6 +1,6 @@
 //! Texts of the interface, in French and English.
 
-use kimia_core::Error;
+use kimia_core::{Error, Format};
 use std::sync::OnceLock;
 
 static FRENCH: OnceLock<bool> = OnceLock::new();
@@ -54,6 +54,17 @@ texts! {
     menu_minimize = "Placer dans le Dock", "Minimize";
     allow_right_click = "Ajouter « Convertir » au clic droit du Finder…", "Add “Convert” to the Finder right-click menu…";
     right_click = "« Convertir » au clic droit", "“Convert” in the right-click menu";
+}
+
+/// Name of a format in the menus; most are the same in every language.
+pub fn format(f: Format) -> &'static str {
+    match f {
+        Format::Text if fr() => "Texte",
+        Format::Xlsb if fr() => "Excel binaire",
+        Format::Ods if fr() => "Classeur OpenDocument",
+        Format::Odp if fr() => "Présentation OpenDocument",
+        _ => f.label(),
+    }
 }
 
 pub fn count(n: usize) -> String {

@@ -31,7 +31,7 @@ impl Item {
     pub fn note(&self) -> String {
         match &self.status {
             Status::Waiting => match self.format {
-                Some(f) => f.label().into(),
+                Some(f) => crate::text::format(f).into(),
                 None => crate::text::unknown().into(),
             },
             Status::Running => crate::text::running().into(),
