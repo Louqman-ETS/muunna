@@ -1,7 +1,25 @@
-## 0.4.0
-**Kimia is now called Muunna**, Finnish for “convert!”. On Windows the installer takes Kimia away and keeps your settings. On a Mac, move the old Kimia to the Trash.
+## 0.4.1
+**If you have 0.4.0, there is nothing to do:** Muunna installs this version when you close it.
 
-**Automatic updates.** Muunna finds new versions on GitHub and installs them when you close it. Nothing about you or your files is sent, and *Automatic updates* (on a Mac: Muunna menu) turns this off.
+**Spreadsheets and data**
+- Columns with no name, or with the same name as another one, are no longer lost in JSON.
+- Numbers of 16 digits or more, such as card or order numbers, keep every digit.
+- JSON lists that mix objects with other values keep all their rows.
+- Large CSV files are written faster.
+
+**Markdown**
+- Asterisks inside code and a backslash at the end of a paragraph are kept.
+- Two documents with the same name each get their own folder of pictures.
+
+**Saving**
+- Several conversions running at the same time, even from different programs, can no longer take each other's file name.
+
+**Window**
+- Files that arrive during a conversion wait for the next one, and the results stay in the list.
+
+Thanks to [ironlegends](https://github.com/ironlegends), who found and fixed all of these.
+
+**Coming from Kimia, the old name?** On Windows the installer takes it away and keeps your settings. On a Mac, move the old Kimia to the Trash.
 
 ## Windows 10 and 11
 1. Download the `.exe` file below and open it.

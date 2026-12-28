@@ -122,6 +122,34 @@ Start-Sleep 3
 Check 'is never installed' ((Now) -ne $new -and -not (Test-Path "$folder\ready.txt") -and -not (Test-Path "$folder\*.exe"))
 Get-Content dist\server.txt | Select-Object -Last 4
 if (Test-Path "$folder\install.log") { Get-Content "$folder\install.log" | Select-String 'error|abort|in use' | Select-Object -First 10 }
+
+# The version people have today: its published installer, then the same program looking at the local server.
+$version = (Select-String -Path Cargo.toml -Pattern '^version = "(.*)"').Matches[0].Groups[1].Value
+$last = git ls-remote --tags --sort=-v:refname origin 'v*' | ForEach-Object { ($_ -split '/')[-1] } | Where-Object { $_ -match '^v[\d.]+$' -and $_ -ne "v$version" } | Select-Object -First 1
+"--- from the last release, $last"
+$published = "$env:TEMP\$last.exe"
+[Net.ServicePointManager]::SecurityProtocol = 'Tls12'; $ProgressPreference = 'SilentlyContinue'
+Invoke-WebRequest "https://github.com/Louqman-ETS/muunna/releases/download/$last/Muunna-$($last.Substring(1))-windows.exe" -OutFile $published -UseBasicParsing
+cmd /c "git fetch --quiet --depth 1 origin tag $last 2>&1 && git worktree add --quiet dist\last $last 2>&1"
+$env:MUUNNA_API = 'http://127.0.0.1:8127'
+cargo build --release --locked --manifest-path dist\last\Cargo.toml --target-dir target -p muunna-app --bin muunna-app
+Check 'it can be built' ($LASTEXITCODE -eq 0)
+$env:MUUNNA_API = $null
+Get-Process Muunna -ErrorAction Ignore | Stop-Process -Force; Start-Sleep 1
+Start-Process "$home1\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait; Start-Sleep 3
+Start-Process $published '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait; Start-Sleep 3
+Check "the published $last is installed" ((Get-Item $app).VersionInfo.ProductVersion.Trim() -eq $last.Substring(1))
+Copy-Item target\release\muunna-app.exe dist\old.exe -Force
+Old; Again; Remove-Item "$folder\ready.txt" -ErrorAction Ignore; Serve
+Start-Process $app
+Check 'the new version is downloaded' (WaitFor { Test-Path "$folder\ready.txt" } 30)
+Start-Sleep 2
+[void](Get-Process Muunna)[0].CloseMainWindow()
+Check "$last becomes $version when it is closed" (WaitFor { (Now) -eq $new } 60)
+Start-Sleep 4
+Copy-Item samples\guide.md "$env:TEMP\last.md"
+Start-Process $app "--convert pdf `"$env:TEMP\last.md`"" -Wait
+Check 'and it converts' (Test-Path "$env:TEMP\last.pdf")
 $server | Stop-Process -Force
 Get-Process Muunna -ErrorAction Ignore | Stop-Process -Force
 "$bad failed"

@@ -28,7 +28,7 @@ jobs:
   windows:
     if: inputs.windows
     runs-on: windows-latest
-    timeout-minutes: 40
+    timeout-minutes: 60
     env:
       # Linking with the other setting never ends on this machine.
       CARGO_PROFILE_RELEASE_LTO: "off"
@@ -60,7 +60,7 @@ jobs:
           cargo test --release --locked -p muunna-app --lib -- --ignored follows_github
           ./packaging/windows/update.ps1
         shell: powershell
-        timeout-minutes: 12
+        timeout-minutes: 20
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with: { name: shots-windows, path: dist/shots, retention-days: 5 }
@@ -68,7 +68,7 @@ jobs:
   macos:
     if: inputs.macos
     runs-on: macos-latest
-    timeout-minutes: 40
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with: { persist-credentials: false }
@@ -88,7 +88,7 @@ jobs:
       - run: ./packaging/macos/smoke.sh
         timeout-minutes: 8
       - run: ./packaging/macos/update.sh
-        timeout-minutes: 10
+        timeout-minutes: 18
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with: { name: shots-macos, path: dist/shots, retention-days: 5 }
