@@ -80,7 +80,7 @@ jobs:
         with: { name: shots-macos, path: dist/shots, retention-days: 5 }
 
   release:
-    if: inputs.release
+    if: ${{ inputs.release && !failure() && !cancelled() }}
     needs: [windows, macos]
     runs-on: ubuntu-latest
     permissions:

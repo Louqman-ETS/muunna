@@ -1,3 +1,9 @@
+## 0.1.1
+Windows : la fenêtre suit la souris sans retard, même avec une souris à haute fréquence. Rien ne change sur Mac, la 0.1.0 reste la bonne.
+*Windows: the window follows the mouse without delay, even at high polling rates. Nothing new on the Mac: 0.1.0 is still the one.*
+
+Installez par-dessus la version précédente.
+
 ## Windows 10 et 11
 1. Téléchargez le fichier `.exe` ci-dessous et ouvrez-le.
 2. Windows affiche « Windows a protégé votre ordinateur » : **Informations complémentaires**, puis **Exécuter quand même**.
