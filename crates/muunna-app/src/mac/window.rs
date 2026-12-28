@@ -716,6 +716,9 @@ impl Window {
                         let down = small("chevron.down", text::move_down(), sel!(rowDown:));
                         up.setEnabled(row > 0);
                         down.setEnabled(row + 1 < n as isize);
+                        for b in [&up, &down] {
+                            b.setContentTintColor(Some(&NSColor::secondaryLabelColor()));
+                        }
                         Retained::into_super(stack(&[&up, &down, &remove], false, 8.0, mtm))
                     }
                     None => Retained::into_super(Retained::into_super(remove)),
