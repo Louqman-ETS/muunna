@@ -19,7 +19,7 @@ public static class Drag {
     [DllImport("user32.dll")] static extern bool SystemParametersInfo(uint a, uint b, IntPtr c, uint d);
     [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int w, int t, uint f);
     [DllImport("user32.dll")] static extern void mouse_event(uint f, int x, int y, uint d, UIntPtr e);
-    [StructLayout(LayoutKind.Sequential)] struct Input { public uint Type; public int X, Y; public uint Data, Flags, Time; public UIntPtr Extra; }
+    [StructLayout(LayoutKind.Sequential)] struct Input { public uint Type, Pad; public int X, Y; public uint Data, Flags, Time; public UIntPtr Extra; }
     [DllImport("user32.dll")] static extern uint SendInput(uint n, Input[] i, int size);
     [DllImport("user32.dll")] static extern int GetSystemMetrics(int i);
     [DllImport("winmm.dll")] static extern uint timeBeginPeriod(uint ms);
