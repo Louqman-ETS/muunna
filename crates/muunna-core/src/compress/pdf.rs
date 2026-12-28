@@ -78,6 +78,12 @@ fn rebuild(mut doc: Document, pictures: bool, stop: Stop) -> Result<Vec<u8>> {
     pack(doc, stop)
 }
 
+/// Packs better a file this program has just made. The same file comes back if it cannot.
+pub(crate) fn tidy(data: Vec<u8>, stop: Stop) -> Vec<u8> {
+    let made = Document::load_mem(&data).map_err(invalid).and_then(|d| rebuild(d, false, stop));
+    made.ok().filter(|m| m.len() < data.len()).unwrap_or(data)
+}
+
 /// Writes a document as small as it can be without looking at its pictures.
 pub(crate) fn pack(mut doc: Document, stop: Stop) -> Result<Vec<u8>> {
     merge_twins(&mut doc);

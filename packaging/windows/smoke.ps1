@@ -92,16 +92,17 @@ Get-Process Muunna -ErrorAction Ignore | Stop-Process -Force
 
 '--- several files in one'
 try {
-    Set-Content "$dir\un.txt" 'premier'; Set-Content "$dir\deux.txt" 'second'; Set-Content "$dir\trois.txt" 'dernier'
-    Start-Process $app "--merge `"$dir\un.txt`" `"$dir\deux.txt`" `"$dir\trois.txt`""
+    $few = "$env:PUBLIC\ordre"; New-Item -ItemType Directory $few -Force | Out-Null
+    Set-Content "$few\un.txt" 'premier'; Set-Content "$few\deux.txt" 'second'; Set-Content "$few\trois.txt" 'dernier'
+    # Windows lets no file be dragged in a program started by an administrator: like a user, then.
+    runas /trustlevel:0x20000 "`"$app`" --merge $few\un.txt $few\deux.txt $few\trois.txt"
     Check 'the window lists them by name' ([bool](Find '1. deux.txt'))
     Start-Sleep 1
     Shot 'merge-files'
-    # 3. un.txt goes first with the mouse, then trois.txt before deux.txt with its button.
+    # un.txt goes first with the mouse, then trois.txt before deux.txt with its button.
     Drag '3. un.txt' '1. deux.txt'
     Check 'the mouse changes the order' ([bool](Find '1. un.txt'))
     Shot 'merge-dragged'
-    $up = $null; [void](Find 'Monter')
     $test = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::NameProperty), 'Monter'
     $all = [Windows.Automation.AutomationElement]::RootElement.FindAll('Descendants', $test)
     $all[2].GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); Start-Sleep 1
@@ -110,11 +111,11 @@ try {
     Start-Sleep 3
     Shot 'merge-save'
     [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
-    Check 'one file is made' (WaitFor { Test-Path "$dir\Fusion.pdf" })
+    Check 'one file is made' (WaitFor { Test-Path "$few\Fusion.pdf" })
     Start-Sleep 1
     Shot 'merge-done'
-    & $cli "$dir\Fusion.pdf" --to txt -o "$env:TEMP\fusion.txt"
-    $words = ((Get-Content "$env:TEMP\fusion.txt") -match '\w') -join ' '
+    & $cli "$few\Fusion.pdf" --to txt -o "$env:TEMP\fusion.txt"
+    $words = (Get-Content "$env:TEMP\fusion.txt") -join ' '
     Check "in the order chosen: $words" ($words -match 'premier.*dernier.*second')
 } catch { Check "merge: $_" $false }
 Get-Process Muunna -ErrorAction Ignore | Stop-Process -Force

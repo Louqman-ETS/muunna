@@ -448,6 +448,8 @@ impl Main {
         if self.model.mode == Mode::Merge && self.model.items.len() == shown {
             let items: Vec<DataItem> = (0..shown).map(|i| DataItem::new(self.model.items[i].id.to_string(), self.model.items[i].name()).content(self.row(i, context))).collect();
             return ListView::new()
+                // The list keeps room around its rows, which the other lists do not have.
+                .margin(Thickness::new(-16.0, 0.0, -12.0, 0.0))
                 .selection_mode(ListViewSelectionMode::None)
                 .can_drag_items(!self.model.running)
                 .can_reorder_items(!self.model.running)
