@@ -91,13 +91,9 @@ tell application "Finder"
 end tell
 delay 1
 tell application "System Events" to tell process "Finder"
-  repeat with r in rows of outline 1 of scroll area 1 of splitter group 1 of splitter group 1 of window 1
-    set t to text field 1 of UI element 1 of r
-    if value of t is "guide.md" then
-      set p to position of t
-      return "" & ((item 1 of p) + 10) & " " & ((item 2 of p) + 8)
-    end if
-  end repeat
+  -- "open -R" has selected the file.
+  set p to position of (first row of outline 1 of scroll area 1 of splitter group 1 of splitter group 1 of window 1 whose selected is true)
+  return "" & ((item 1 of p) + 60) & " " & ((item 2 of p) + 10)
 end tell
 A
 )
