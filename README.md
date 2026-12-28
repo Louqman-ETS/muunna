@@ -3,7 +3,8 @@
 # Muunna
 
 A fast, native file converter for macOS and Windows. Right-click a file, choose **Convert**, pick a format:
-the result appears next to the original, which is never modified.
+the result appears next to the original, which is never modified. **Compress** makes files lighter without a visible
+difference.
 
 - **Private.** Files never leave the computer. No account, no tracking.
 - **Native.** AppKit on macOS, WinUI 3 on Windows. No web page in disguise.
@@ -32,6 +33,22 @@ headers with page numbers, links. What Word cannot hold (drawings, turned text) 
 place. *Approximate* results keep the text, headings, lists, tables and pictures, not the exact layout.
 Not there yet: equations and charts of Word files, and reading the text of a scan.
 
+## Compress
+
+*Compress* makes a lighter copy in the same format, and measures each picture against the original: the lightest
+version that still looks the same is kept, and nothing is written when there is nothing to gain.
+
+| Files | What happens |
+|---|---|
+| JPEG, WebP | encoded again at the lowest quality that looks the same; details of the camera are kept |
+| PNG, BMP, TGA, PPM | packed without any loss, or with fewer colours when no difference can be seen (BMP, TGA and PPM become PNG) |
+| PDF | its pictures and its inner parts; each page is drawn before and after, and compared |
+| Word, Excel, PowerPoint, OpenDocument, EPUB | their pictures; the rest is only packed better |
+| mp4, mov (on Windows, mov becomes mp4) | encoded again by the system; with [FFmpeg](https://ffmpeg.org) installed the result is lighter, and mkv and avi work as well |
+| WAV, AIFF | FLAC, without any loss |
+
+Signed or protected documents are left alone. mp3, m4a and other sounds already packed as well.
+
 ## The right-click menu
 
 - **Windows 10**: *Convert* is in the menu.
@@ -53,6 +70,7 @@ updates* in the window (Windows) or in the Muunna menu (macOS) turns this off: M
 ```
 muunna report.docx --to pdf
 muunna *.png --to webp -o converted/
+muunna --compress photo.jpg report.pdf
 muunna formats pdf
 ```
 
