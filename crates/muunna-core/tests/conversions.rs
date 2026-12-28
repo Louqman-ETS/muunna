@@ -171,6 +171,14 @@ fn data_formats_agree() {
 }
 
 #[test]
+fn mixed_json_rows_keep_their_order() {
+    let d = Dir::new("mixed");
+    let input = d.put("mixed.json", r#"[1,{"id":2},[3,4]]"#);
+    let tsv = std::fs::read_to_string(d.run(&input, Format::Tsv).unwrap()).unwrap();
+    assert_eq!(tsv, "1\t\n\"{\"\"id\"\":2}\"\t\n3\t4\n");
+}
+
+#[test]
 fn archives_are_repacked_and_stay_inside() {
     use std::io::{Read, Write};
     let d = Dir::new("archives");
