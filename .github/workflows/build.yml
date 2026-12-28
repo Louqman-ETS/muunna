@@ -61,10 +61,6 @@ jobs:
           ./packaging/windows/update.ps1
         shell: powershell
         timeout-minutes: 12
-      # Like any user: without a key, so only once the repository is public.
-      - if: ${{ !github.event.repository.private }}
-        run: cargo test --release --locked -p muunna-app --lib -- --ignored --nocapture real_repository
-        env: { MUUNNA_AS: 0.0.1 }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with: { name: shots-windows, path: dist/shots, retention-days: 5 }
@@ -112,3 +108,20 @@ jobs:
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
           gh release create "v$version" files/* --target "$GITHUB_SHA" --prerelease --title "Muunna $version" --notes-file packaging/RELEASE.md
         env: { GH_TOKEN: "${{ github.token }}" }
+
+  # Finds and downloads the new release like the app of any user: without a key.
+  published:
+    if: ${{ inputs.release && !github.event.repository.private && !failure() && !cancelled() }}
+    needs: release
+    strategy:
+      fail-fast: false
+      matrix: { os: [windows-latest, macos-latest] }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+        shell: bash
+      - run: cargo test --locked -p muunna-app --lib -- --ignored --nocapture real_repository
+        env: { MUUNNA_AS: 0.0.1 }
