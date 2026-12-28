@@ -111,9 +111,21 @@ open "$(python3 -c "import sys,urllib.parse as u; print('muunna://merge?'+'&'.jo
 sleep 3
 shot merge-files
 ui() { osascript -e "tell application \"System Events\" to tell process \"Muunna\" to $1" 2>&1; }
-# un.txt, the last by name, goes up twice.
-for row in 3 2; do ui "click (first button of (UI element 1 of UI element 2 of row $row of table 1 of scroll area 1 of window 1) whose description is \"Monter\")"; sleep 0.5; done
-ui "get value of every static text of entire contents of window 1" | head -3
+# un.txt, the last by name, is dragged above the first one.
+from=$(ui "get position of row 3 of table 1 of scroll area 1 of window 1"); to=$(ui "get position of row 1 of table 1 of scroll area 1 of window 1")
+echo "      from $from to $to"
+osascript -l JavaScript - ${from//,/ } ${to//,/ } <<'A'
+ObjC.import('CoreGraphics')
+function run(a) {
+  const [x, y, tx, ty] = a.map(Number)
+  const go = (kind, px, py) => $.CGEventPost($.kCGHIDEventTap, $.CGEventCreateMouseEvent(null, kind, { x: px, y: py }, $.kCGMouseButtonLeft))
+  go($.kCGEventMouseMoved, x + 150, y + 20); delay(0.3)
+  go($.kCGEventLeftMouseDown, x + 150, y + 20); delay(0.5)
+  for (let i = 1; i <= 40; i++) { go($.kCGEventLeftMouseDragged, x + 150 + (tx - x) * i / 40, y + 20 + (ty + 3 - y - 20) * i / 40); delay(0.03) }
+  delay(0.6); go($.kCGEventLeftMouseUp, tx + 150, ty + 3)
+}
+A
+sleep 1
 shot merge-order
 ui 'key code 36'; sleep 2
 shot merge-save
