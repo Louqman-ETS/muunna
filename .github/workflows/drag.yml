@@ -1,0 +1,32 @@
+name: Window drag
+# Compares how windows follow the mouse: the last release, a build of a run, and two programs of Windows.
+on:
+  workflow_dispatch:
+    inputs:
+      run: { type: string, description: "Run of Build whose installer to measure" }
+permissions:
+  contents: read
+  actions: read
+jobs:
+  drag:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Measure
+        shell: powershell
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          $app = "$env:LOCALAPPDATA\Programs\Kimia\Kimia.exe"
+          function Install($file) { Start-Process $file '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait }
+          function Measure($name) { ./packaging/windows/drag.ps1 -Exe $app -Name $name }
+          ./packaging/windows/drag.ps1 -Exe notepad.exe -Title Notepad -Name 'Notepad '
+          gh release download v0.1.0 -p '*.exe' -D old
+          Install (Get-ChildItem old\*.exe).FullName
+          Measure 'before  '
+          if ("${{ inputs.run }}") {
+            gh run download ${{ inputs.run }} -n Kimia-Windows -D new
+            Install (Get-ChildItem new\*.exe).FullName
+            Measure 'after   '
+            ./packaging/windows/drag.ps1 -Exe notepad.exe -Title Notepad -Name 'Notepad '
+          }

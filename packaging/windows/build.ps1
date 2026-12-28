@@ -18,7 +18,7 @@ Get-ChildItem $release -Directory | Where-Object { $_.Name -notin 'build', 'deps
     Copy-Item -Destination $out -Recurse
 Copy-Item "$release\kimia-app.exe" "$out\Kimia.exe"
 Copy-Item "$release\kimia_shell.dll" $out
-Copy-Item LICENSE, THIRD-PARTY-NOTICES.txt $out
+Copy-Item LICENSE, THIRD-PARTY-NOTICES.txt, packaging\icon\kimia.ico $out
 
 # The package of the short menu of Windows 11. Unsigned packages must carry this publisher.
 $makeappx = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\makeappx.exe" -ErrorAction Ignore | Sort-Object FullName | Select-Object -Last 1

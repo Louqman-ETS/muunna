@@ -6,10 +6,32 @@ mod window;
 
 use crate::Start;
 use kimia_app::{inbox, model, text};
-use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
+use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HANDLE};
 use windows::Win32::Globalization::GetUserDefaultLocaleName;
-use windows::Win32::System::Threading::CreateMutexW;
+use windows::Win32::System::Threading::{CreateEventW, CreateMutexW, INFINITE, SetEvent, WaitForSingleObject};
 use windows::core::w;
+
+/// Tells the open window that files are waiting for it, so that it never has to look for them.
+#[derive(Clone, Copy)]
+struct Bell(isize);
+
+impl Bell {
+    fn new() -> Bell {
+        // SAFETY: the handle is kept open on purpose until the process ends.
+        Bell(unsafe { CreateEventW(None, false, false, w!("Local\\KimiaInbox")) }.map_or(0, |h| h.0 as isize))
+    }
+
+    fn ring(self) {
+        // SAFETY: the handle stays open.
+        let _ = unsafe { SetEvent(HANDLE(self.0 as _)) };
+    }
+
+    /// Waits for the next ring; `false` if there is nothing to wait for.
+    fn wait(self) -> bool {
+        // SAFETY: the handle stays open.
+        self.0 != 0 && unsafe { WaitForSingleObject(HANDLE(self.0 as _), INFINITE) }.0 == 0
+    }
+}
 
 pub fn main(start: Start) {
     let mut name = [0u16; 85];
@@ -39,6 +61,7 @@ pub fn main(start: Start) {
             let first = unsafe { CreateMutexW(None, false, w!("Local\\KimiaWindow")).is_ok() && GetLastError() != ERROR_ALREADY_EXISTS };
             if !files.is_empty() || !first {
                 let _ = inbox::send(&files);
+                Bell::new().ring();
             }
             if first {
                 window::run();

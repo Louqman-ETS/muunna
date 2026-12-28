@@ -1,6 +1,6 @@
 //! The window, made of WinUI 3 controls: it follows the theme, accent colour and text size of Windows.
 
-use super::{dialogs, menu};
+use super::{Bell, dialogs, menu};
 use kimia_app::model::{Event, Model, Status};
 use kimia_app::{inbox, text};
 use std::path::PathBuf;
@@ -24,13 +24,14 @@ enum Msg {
     Events(Vec<Event>),
     Reveal(PathBuf),
     RightClick(bool),
-    Tick,
+    Mail(bool),
 }
 
 struct Main {
     model: Model,
     right_click: bool,
-    timer: Option<ComponentTimer>,
+    bell: Bell,
+    icon: Option<String>,
     events: Option<Events>,
 }
 
@@ -56,9 +57,10 @@ pub fn run() {
 }
 
 impl Main {
-    /// Reads the files other processes hand over, a few times a second.
-    fn watch(&mut self, context: &ComponentContext<Self>) {
-        self.timer = Some(context.set_timeout(Duration::from_millis(250), Msg::Tick));
+    /// Waits, without using the processor, for files handed over by other processes.
+    fn watch(&self, context: &ComponentContext<Self>) {
+        let bell = self.bell;
+        context.spawn_background(move |_| Msg::Mail(bell.wait()));
     }
 
     fn listen(&self, context: &ComponentContext<Self>) {
@@ -73,6 +75,9 @@ impl Component for Main {
     type Message = Msg;
 
     fn create(_: &(), context: &ComponentContext<Self>) -> Self {
+        // Before reading the inbox: files that arrive in between ring the bell.
+        let bell = Bell::new();
+        let icon = std::env::current_exe().ok().map(|e| e.with_file_name("kimia.ico")).filter(|i| i.exists()).map(|i| i.display().to_string());
         let mut model = Model::new();
         model.add(inbox::receive());
         let mut right_click = menu::registered();
@@ -83,7 +88,7 @@ impl Component for Main {
             let _ = seen.parent().map(std::fs::create_dir_all);
             let _ = std::fs::write(seen, "1");
         }
-        let mut m = Main { model, right_click, timer: None, events: None };
+        let m = Main { model, right_click, bell, icon, events: None };
         // Loading the fonts early makes the first PDF as quick as the next ones.
         std::thread::spawn(kimia_core::doc::pdf_write::warm_up);
         m.watch(context);
@@ -135,32 +140,38 @@ impl Component for Main {
                 let ok = if on { menu::register() } else { menu::unregister() }.is_ok();
                 self.right_click = if ok { on } else { menu::registered() };
             }
-            Msg::Tick => {
+            Msg::Mail(more) => {
                 let files = inbox::receive();
-                if !files.is_empty() {
-                    let _ = context.activate_window();
-                    self.model.add(files);
+                // A second start without files only brings the window to the front.
+                let _ = context.activate_window();
+                self.model.add(files);
+                if more {
+                    self.watch(context);
                 }
-                self.watch(context);
             }
         }
     }
 
     fn view(&self, _: &(), context: &mut ViewContext<Self>) -> View {
-        context.window_visuals(
-            WindowVisuals::new().backdrop(SystemBackdrop::Mica).client_size(560.0, 520.0),
-        );
+        let mut visuals = WindowVisuals::new().backdrop(SystemBackdrop::Mica).client_size(560.0, 520.0);
+        if let Some(icon) = &self.icon {
+            visuals = visuals.icon(icon.as_str());
+        }
+        context.window_visuals(visuals);
+        // The title bar of Windows itself: one drawn by the app is measured again at every step of a
+        // move, which makes the window trail behind a fast mouse.
+        context.window_title("Kimia");
         let body: View = if self.model.items.is_empty() { self.empty(context) } else { self.list(context) };
-        let content = Border::new()
-            .padding(Thickness::new(20.0, 8.0, 20.0, 20.0))
+        Border::new()
+            .padding(Thickness::uniform(20.0))
             .drop_policy(DragDropPolicy::new().storage_items(DragDropAction::new(DragDropOperation::Copy).caption(text::convert())))
             .on_drop(context.callback(|d: DroppedData| match d {
                 DroppedData::StorageItems(i) => Msg::Add(i.into_iter().map(|i| PathBuf::from(i.path)).collect()),
                 _ => Msg::Add(Vec::new()),
             }))
             .background(Color::transparent())
-            .content(body);
-        context.window_frame("Kimia", content)
+            .content(body)
+            .into()
     }
 }
 
