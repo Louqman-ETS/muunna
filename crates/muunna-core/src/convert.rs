@@ -163,14 +163,14 @@ fn free_name(dir: &Path, stem: &str, ext: &str) -> PathBuf {
 
 /// Stages the complete result beside the destination before claiming a name.
 /// An existing file is never replaced: the name gets a number instead.
-struct Pending {
-    tmp: PathBuf,
+pub(crate) struct Pending {
+    pub tmp: PathBuf,
     out: PathBuf,
     done: bool,
 }
 
 impl Pending {
-    fn new(out: &Path) -> Result<Pending> {
+    pub fn new(out: &Path) -> Result<Pending> {
         use std::sync::atomic::AtomicU32;
         static N: AtomicU32 = AtomicU32::new(0);
         if let Some(d) = out.parent().filter(|d| !d.as_os_str().is_empty()) {
@@ -181,7 +181,7 @@ impl Pending {
         Ok(Pending { tmp, out: out.to_path_buf(), done: false })
     }
 
-    fn commit(mut self) -> Result<PathBuf> {
+    pub fn commit(mut self) -> Result<PathBuf> {
         // Two conversions finishing together must not pick the same free name.
         let name = self.out.file_name().and_then(|n| n.to_str()).unwrap_or("file");
         let dot = name.strip_suffix(".tar.gz").map(str::len).or_else(|| name.rfind('.')).unwrap_or(name.len());
