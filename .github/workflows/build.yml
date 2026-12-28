@@ -87,7 +87,9 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+      - run: mv packaging/RELEASE.md .
       - uses: actions/download-artifact@v4
         with: { pattern: "Kimia-*", merge-multiple: true }
-      - run: gh release create "$GITHUB_REF_NAME" Kimia-* --repo "$GITHUB_REPOSITORY" --prerelease --title "Kimia ${GITHUB_REF_NAME#v}" --generate-notes
+      - run: gh release create "$GITHUB_REF_NAME" Kimia-* --repo "$GITHUB_REPOSITORY" --prerelease --title "Kimia ${GITHUB_REF_NAME#v}" --notes-file RELEASE.md
         env: { GH_TOKEN: "${{ github.token }}" }

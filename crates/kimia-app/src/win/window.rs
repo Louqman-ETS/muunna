@@ -200,6 +200,8 @@ impl Main {
                     .content(center),
                 ToggleSwitch::new()
                     .grid_row(1)
+                    // The short menu is a package: it is removed with the app, not with this switch.
+                    .is_enabled(!menu::short())
                     .margin(Thickness::new(0.0, 12.0, 0.0, 0.0))
                     .is_on(self.right_click)
                     .on_content(text::right_click())

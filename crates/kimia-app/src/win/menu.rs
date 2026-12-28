@@ -45,7 +45,15 @@ fn changed() {
     unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None) };
 }
 
+/// Whether `menu.ps1` has added the short menu of Windows 11, which also shows in the full one.
+pub fn short() -> bool {
+    std::env::current_exe().is_ok_and(|e| e.with_file_name("short-menu.txt").exists())
+}
+
 pub fn register() -> Result<()> {
+    if short() {
+        return unregister();
+    }
     let exe: PathBuf = std::env::current_exe().map_err(|_| windows::core::Error::empty())?;
     let exe = exe.display().to_string();
     unregister()?;
@@ -98,6 +106,9 @@ pub fn unregister() -> Result<()> {
 }
 
 pub fn registered() -> bool {
+    if short() {
+        return true;
+    }
     let key = HSTRING::from(format!("{CLASSES}\\.pdf\\{VERB}"));
     // SAFETY: only asks whether the value exists.
     unsafe { RegGetValueW(HKEY_CURRENT_USER, &key, windows::core::w!("MUIVerb"), RRF_RT_REG_SZ, None, None, None).is_ok() }

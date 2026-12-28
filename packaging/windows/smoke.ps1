@@ -62,15 +62,6 @@ Check "menu command makes the pdf next to the original (code $($p.ExitCode))" (T
 Start-Process $exe.Trim('"') $rest -Wait
 Check 'a second time keeps the first result' (Test-Path "$dir\guide (2).pdf")
 
-'--- short menu of Windows 11'
-try {
-    & "$env:LOCALAPPDATA\Programs\Kimia\menu.ps1"
-    Check 'package registered' ([bool](Get-AppxPackage Kimia.Menu))
-    $class = [Type]::GetTypeFromCLSID('6b1d7a52-0c5e-4f43-9d0a-3f6c2b8e71a4')
-    $object = [Activator]::CreateInstance($class)
-    Check 'Windows loads the menu library' ($null -ne $object)
-} catch { Check "short menu: $_" $false }
-
 '--- window'
 $w = Start-Process $app -PassThru
 Check 'window opens' (WaitFor { $w.Refresh(); $w.HasExited -or $w.MainWindowHandle -ne 0 })
@@ -130,19 +121,33 @@ function Click($name, [switch]$right) {
 try {
     Start-Process explorer.exe "`"$dir`""
     Start-Sleep 4
-    foreach ($menu in 'short', 'full') {
-        $before = @(Get-ChildItem $dir).Count
-        Click 'guide.md' -right
-        if ($menu -eq 'full') { Click 'Show more options' }
-        Shot "menu-$menu"
-        Click 'Convertir'
-        Shot "menu-$menu-open"
-        Click 'PDF'
-        Check "the $menu menu converts" (WaitFor { @(Get-ChildItem $dir).Count -gt $before } 10)
-        [System.Windows.Forms.SendKeys]::SendWait('{ESC}{ESC}{ESC}')
-        Start-Sleep 1
-    }
+    $before = @(Get-ChildItem $dir).Count
+    Click 'guide.md' -right
+    Click 'Show more options'
+    # The second entry, right after "Open with".
+    [System.Windows.Forms.SendKeys]::SendWait('{DOWN}{DOWN}{RIGHT}')
+    Start-Sleep 1
+    Shot 'menu-full'
+    [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+    Check 'the full menu converts' (WaitFor { @(Get-ChildItem $dir).Count -gt $before } 10)
+    [System.Windows.Forms.SendKeys]::SendWait('{ESC}{ESC}{ESC}')
 } catch { Check "right-click: $_" $false }
+'--- short menu of Windows 11'
+try {
+    & "$env:LOCALAPPDATA\Programs\Kimia\menu.ps1"
+    Check 'package registered' ([bool](Get-AppxPackage Kimia.Menu))
+    $class = [Type]::GetTypeFromCLSID('6b1d7a52-0c5e-4f43-9d0a-3f6c2b8e71a4')
+    $object = [Activator]::CreateInstance($class)
+    Check 'Windows loads the menu library' ($null -ne $object)
+    Check 'no second entry in the full menu' (-not (Test-Path -LiteralPath $key))
+    $before = @(Get-ChildItem $dir).Count
+    Click 'guide.md' -right
+    Click 'Convertir'
+    Shot 'menu-short'
+    Click 'PDF'
+    Check 'the short menu converts' (WaitFor { @(Get-ChildItem $dir).Count -gt $before } 10)
+} catch { Check "short menu: $_" $false }
+
 Get-ChildItem $dir | ForEach-Object { "      $($_.Name)  $($_.Length)" }
 
 '--- uninstall'
