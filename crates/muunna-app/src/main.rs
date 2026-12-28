@@ -1,6 +1,6 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
-use muunna_app::model::Goal;
+use muunna_app::model::{Goal, Mode};
 use muunna_core::Format;
 use std::path::PathBuf;
 
@@ -11,8 +11,8 @@ mod win;
 
 /// How the app was started.
 enum Start {
-    /// `Muunna [files]`: open the window.
-    Window(Vec<PathBuf>),
+    /// `Muunna [files]` or `Muunna --merge files`: open the window.
+    Window(Vec<PathBuf>, #[cfg_attr(not(windows), allow(dead_code))] Mode),
     /// `Muunna --convert pdf files` or `--compress files`: without a window, from the right-click menu.
     Quiet(Goal, Vec<PathBuf>),
     /// `Muunna --register` and `--unregister`: right-click menu of File Explorer.
@@ -38,13 +38,14 @@ fn parse() -> Option<Start> {
             Some(Start::Quiet(Goal::To(to), args.map(PathBuf::from).collect()))
         }
         "--compress" => Some(Start::Quiet(Goal::Lighter, args.skip(1).map(PathBuf::from).collect())),
+        "--merge" => Some(Start::Window(args.skip(1).map(PathBuf::from).collect(), Mode::Merge)),
         "--register" => Some(Start::Menu(true)),
         "--refresh" => Some(Start::Refresh),
         "--update" => Some(Start::Update),
         "--unregister" => Some(Start::Menu(false)),
         "--short-menu" => Some(Start::ShortMenu(true)),
         "--no-short-menu" => Some(Start::ShortMenu(false)),
-        _ => Some(Start::Window(args.map(PathBuf::from).filter(|p| !p.to_string_lossy().starts_with("-psn")).collect())),
+        _ => Some(Start::Window(args.map(PathBuf::from).filter(|p| !p.to_string_lossy().starts_with("-psn")).collect(), Mode::Convert)),
     }
 }
 
@@ -68,7 +69,7 @@ fn main() {
                 }
                 std::process::exit(i32::from(told.is_some()));
             }
-            Start::Window(_) | Start::Menu(_) | Start::ShortMenu(_) | Start::Refresh | Start::Update => {
+            Start::Window(..) | Start::Menu(_) | Start::ShortMenu(_) | Start::Refresh | Start::Update => {
                 eprintln!("The Muunna window exists on macOS and Windows. Use the `muunna` command here.");
                 std::process::exit(2);
             }

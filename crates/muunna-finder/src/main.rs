@@ -14,6 +14,7 @@ mod mac {
 
     /// Tag of "Compress"; the formats are numbered from zero, and -1 opens the window.
     const LIGHTER: isize = -2;
+    const MERGE: isize = -3;
 
     define_class!(
         // SAFETY: FIFinderSync is made to be subclassed and `Sync` does not implement `Drop`.
@@ -48,6 +49,8 @@ mod mac {
                 url.setScheme(Some(&NSString::from_str("muunna")));
                 let ask = if item.tag() == LIGHTER {
                     "compress"
+                } else if item.tag() == MERGE {
+                    "merge"
                 } else if to.is_some() {
                     "convert"
                 } else {
@@ -101,6 +104,9 @@ mod mac {
         sub.addItem(&NSMenuItem::separatorItem(mtm));
         if to.lighter {
             sub.addItem(&item(text::compress(), LIGHTER));
+        }
+        if to.merge {
+            sub.addItem(&item(text::merge(), MERGE));
         }
         sub.addItem(&item(text::more(), -1));
         let whole = NSMenu::new(mtm);

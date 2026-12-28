@@ -105,6 +105,26 @@ check "the lighter video is made" wait_for video
 sleep 1
 shot compress-done
 osascript -e 'tell application "Muunna" to quit'; killall Muunna 2>/dev/null; sleep 1
+echo "--- several files in one"
+echo premier > "$dir/un.txt"; echo second > "$dir/deux.txt"; echo dernier > "$dir/trois.txt"
+open "$(python3 -c "import sys,urllib.parse as u; print('muunna://merge?'+'&'.join('file='+u.quote(f) for f in sys.argv[1:]))" "$dir"/{un,deux,trois}.txt)"
+sleep 3
+shot merge-files
+ui() { osascript -e "tell application \"System Events\" to tell process \"Muunna\" to $1" 2>&1; }
+# un.txt, the last by name, goes up twice.
+for row in 3 2; do ui "click (first button of (UI element 1 of UI element 2 of row $row of table 1 of scroll area 1 of window 1) whose description is \"Monter\")"; sleep 0.5; done
+ui "get value of every static text of entire contents of window 1" | head -3
+shot merge-order
+ui 'key code 36'; sleep 2
+shot merge-save
+ui 'key code 36'
+check "one file is made" wait_for test -f "$dir/Fusion.pdf"
+sleep 1
+shot merge-done
+"$cli" "$dir/Fusion.pdf" --to txt -o /tmp/fusion.txt
+words=$(tr '\n\f' '  ' < /tmp/fusion.txt); echo "      $words"
+check "in the order chosen" bash -c "echo '$words' | grep -q 'premier.*second.*dernier'"
+osascript -e 'tell application "Muunna" to quit' ; killall Muunna 2>/dev/null
 
 echo "--- right-click for real"
 open -R "$dir/guide.md"

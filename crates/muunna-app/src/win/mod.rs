@@ -65,7 +65,7 @@ pub fn main(start: Start) {
         Start::Refresh => std::process::exit(i32::from(menu::registered() && menu::register().is_err())),
         Start::Update => {}
         Start::ShortMenu(on) => std::process::exit(short::main(on)),
-        Start::Window(files) => window(&files, Mode::Convert),
+        Start::Window(files, mode) => window(&files, mode),
     }
 }
 
