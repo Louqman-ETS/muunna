@@ -112,8 +112,8 @@ impl<'a> System<'a> {
         }
     }
 
-    /// Four pictures, spread over `length` seconds from `start`.
-    fn pictures(&self, of: &Path, start: f64, length: f64) -> Result<Vec<u8>> {
+    /// Four pictures of a piece, spread over its length.
+    fn pictures(&self, of: &Path, length: f64) -> Result<Vec<u8>> {
         let (w, h) = self.size;
         let mut all = Vec::with_capacity(w * h * 12);
         // SAFETY: documented calls; the buffer outlives the drawing.
@@ -125,7 +125,7 @@ impl<'a> System<'a> {
             let space = CGColorSpace::with_name(Some(kCGColorSpaceSRGB));
             for i in 0..4 {
                 // Aims at the middle of a picture, so that rounding never gives its neighbour.
-                let at = ((start + length * (0.15 + 0.2 * i as f64)) * self.rate).floor() / self.rate + 0.5 / self.rate;
+                let at = ((length * (0.15 + 0.2 * i as f64)) * self.rate).floor() / self.rate + 0.5 / self.rate;
                 #[allow(deprecated)]
                 let picture = g.copyCGImageAtTime_actualTime_error(time(at), std::ptr::null_mut()).map_err(|e| oops(Some(e)))?;
                 let mut b = vec![0u8; w * h * 4];
@@ -192,8 +192,14 @@ impl Engine for System<'_> {
     }
 
     fn cut(&mut self, starts: &[f64], length: f64) -> Result<()> {
+        // Cut by the same means at a very high quality, so that the pictures fall together.
+        let best = self.bitrate(self.steps() - 1) * 3.0;
+        let out = self.dir.0.join(if self.mov { "piece.mov" } else { "piece.mp4" });
         for s in starts {
-            let pictures = autoreleasepool(|_| self.pictures(self.input, *s, length))?;
+            let pictures = autoreleasepool(|_| {
+                self.encode(&out, best, Some((*s, length)))?;
+                self.pictures(&out, length)
+            })?;
             self.pieces.push((*s, length, pictures));
         }
         Ok(())
@@ -205,7 +211,7 @@ impl Engine for System<'_> {
         autoreleasepool(|_| {
             self.encode(&out, self.bitrate(step), Some((*start, *length)))?;
             let bytes = (std::fs::metadata(&out)?.len() as f64 - self.sound / 8.0 * length).max(1.0) as u64;
-            let new = self.pictures(&out, 0.0, *length)?;
+            let new = self.pictures(&out, *length)?;
             Ok((alike(old, &new, self.size.0, self.size.1), bytes))
         })
     }

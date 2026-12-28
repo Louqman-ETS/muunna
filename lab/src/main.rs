@@ -33,7 +33,7 @@ fn main() {
             std::fs::create_dir_all(out.parent().unwrap()).unwrap();
             let r = e.and_then(|e| run(&mut Loud(Box::new(e)), &out, &stop));
             println!("LAB {name}: {r:?}, {} -> {:?} bytes", std::fs::metadata(p).unwrap().len(), std::fs::metadata(&out).map(|m| m.len()).ok());
-            if matches!(r, Ok(true)) { let _ = std::fs::rename(&out, out.with_extension("")); }
+            let _ = std::fs::rename(&out, out.with_extension(""));
         }
         #[cfg(not(any(windows, target_os = "macos")))]
         { let _ = (p, mov, &stop); let _ = run; }

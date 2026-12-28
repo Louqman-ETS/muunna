@@ -31,6 +31,10 @@ jobs:
       - run: ./target/release/lab clips/clip.mp4 clips/turned.mov
         working-directory: lab
         shell: bash
+      - run: for f in out/*; do echo "FILE $(basename "$f") $(base64 < "$f" | tr -d '\r\n')"; done
+        if: always()
+        working-directory: lab
+        shell: bash
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with: { name: "lab-${{ matrix.os }}", path: lab/out, retention-days: 3 }

@@ -139,6 +139,7 @@ impl Engine for System<'_> {
             Ok((p.Video()?, p.Audio().ok(), p.GetAudioTracks().and_then(|t| t.Size()).unwrap_or(1), more))
         };
         let (video, audio, tracks, more) = ask().map_err(|_| Error::MissingTool("FFmpeg"))?;
+        println!("LAB  orientation {:?} props {}x{}", more.Orientation(), more.Width().unwrap_or(0), more.Height().unwrap_or(0));
         let read = || -> windows::core::Result<_> {
             let rate = video.FrameRate()?;
             Ok((
@@ -196,7 +197,8 @@ impl Engine for System<'_> {
     fn whole(&mut self, step: u8, out: &Path) -> Result<()> {
         self.encode(out, self.bitrate(step), None)?;
         // A file cut short must never pass for a light one.
-        let made = file(out).and_then(|f| f.Properties()?.GetVideoPropertiesAsync()?.join()?.Duration()).map_err(oops)?.duration as f64 / 1e7;
+        let made = file(out).and_then(|f| MediaClip::CreateFromFileAsync(&f)?.join()?.OriginalDuration()).map_err(oops)?.duration as f64 / 1e7;
+        println!("LAB  length {} made {made}", self.seconds);
         if (made - self.seconds).abs() > 1.0f64.max(self.seconds * 0.01) { Err(Error::Other("Windows: incomplete video".into())) } else { Ok(()) }
     }
 }
