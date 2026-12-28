@@ -41,6 +41,8 @@ tables and pictures, but not the exact layout. Text inside a scan is not recogni
 
 ## Command line
 
+`cargo build --release -p kimia-cli` makes a separate program, for scripts:
+
 ```
 kimia report.docx --to pdf
 kimia *.png --to webp -o converted/

@@ -12,7 +12,7 @@ export MACOSX_DEPLOYMENT_TARGET=11.0
 
 for t in $targets; do
   rustup target add "$t"
-  cargo build --release --locked --target "$t" -p kimia-app -p kimia-finder -p kimia-cli
+  cargo build --release --locked --target "$t" -p kimia-app -p kimia-finder
 done
 join() { # name, destination
   local list=()
@@ -23,10 +23,9 @@ join() { # name, destination
 app=dist/Kimia.app
 ext=$app/Contents/PlugIns/KimiaFinder.appex
 rm -rf dist
-mkdir -p $app/Contents/{MacOS,Resources,Helpers} $ext/Contents/MacOS
+mkdir -p $app/Contents/{MacOS,Resources} $ext/Contents/MacOS
 join kimia-app $app/Contents/MacOS/Kimia
 join kimia-finder $ext/Contents/MacOS/KimiaFinder
-join kimia $app/Contents/Helpers/kimia
 sed "s/VERSION/$version/" $here/Info.plist > $app/Contents/Info.plist
 sed "s/VERSION/$version/" $here/Finder.plist > $ext/Contents/Info.plist
 cp packaging/icon/Kimia.icns $app/Contents/Resources/
@@ -36,7 +35,6 @@ plutil -lint $app/Contents/Info.plist $ext/Contents/Info.plist
 
 options=(--force --sign "${SIGN:--}")
 if [ -n "${SIGN:-}" ]; then options+=(--options runtime --timestamp); fi
-codesign "${options[@]}" $app/Contents/Helpers/kimia
 codesign "${options[@]}" --entitlements $here/Finder.entitlements $ext
 codesign "${options[@]}" $app
 codesign --verify --strict --deep $app

@@ -14,6 +14,44 @@ lto = "fat"
 codegen-units = 1
 strip = true
 
+# Big libraries where size matters more than speed: measured, no conversion is slower for it.
+[profile.release.package.typst]
+opt-level = "s"
+[profile.release.package.typst-library]
+opt-level = "s"
+[profile.release.package.typst-eval]
+opt-level = "s"
+[profile.release.package.typst-realize]
+opt-level = "s"
+[profile.release.package.typst-html]
+opt-level = "s"
+[profile.release.package.typst-syntax]
+opt-level = "s"
+[profile.release.package.typst-svg]
+opt-level = "s"
+[profile.release.package.hayagriva]
+opt-level = "s"
+[profile.release.package.citationberg]
+opt-level = "s"
+[profile.release.package.biblatex]
+opt-level = "s"
+[profile.release.package.wasmi]
+opt-level = "s"
+[profile.release.package.wasmi_core]
+opt-level = "s"
+[profile.release.package.wasmi_ir]
+opt-level = "s"
+[profile.release.package.wasmi_collections]
+opt-level = "s"
+[profile.release.package.wasmparser]
+opt-level = "s"
+[profile.release.package.syntect]
+opt-level = "s"
+[profile.release.package.rust_xlsxwriter]
+opt-level = "s"
+[profile.release.package.quick-xml]
+opt-level = "s"
+
 # Fast dependencies even while developing.
 [profile.dev.package."*"]
 opt-level = 2

@@ -3,12 +3,12 @@ $ErrorActionPreference = 'Stop'
 Set-Location "$PSScriptRoot\..\.."
 $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.*)"').Matches[0].Groups[1].Value
 
-cargo build --release --locked -p kimia-app -p kimia-shell -p kimia-cli
+cargo build --release --locked -p kimia-app -p kimia-shell
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
 $out = 'dist\Kimia'
 if (Test-Path dist) { Remove-Item dist -Recurse -Force }
-New-Item -ItemType Directory $out, "$out\bin" | Out-Null
+New-Item -ItemType Directory $out | Out-Null
 $release = 'target\release'
 # The WinUI 3 files put there by the build, whatever their names.
 $ours = 'kimia-app.exe', 'kimia.exe', 'kimia_shell.dll'
@@ -18,7 +18,6 @@ Get-ChildItem $release -Directory | Where-Object { $_.Name -notin 'build', 'deps
     Copy-Item -Destination $out -Recurse
 Copy-Item "$release\kimia-app.exe" "$out\Kimia.exe"
 Copy-Item "$release\kimia_shell.dll" $out
-Copy-Item "$release\kimia.exe" "$out\bin\kimia.exe"
 Copy-Item LICENSE, THIRD-PARTY-NOTICES.txt $out
 
 # The package of the short menu of Windows 11. Unsigned packages must carry this publisher.

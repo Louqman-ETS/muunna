@@ -9,9 +9,16 @@ check() { # name, command…
   if "$@"; then echo "PASS  $name"; else echo "FAIL  $name"; bad=$((bad + 1)); fi
 }
 wait_for() { for _ in $(seq 100); do "$@" && return 0; sleep 0.2; done; return 1; }
-shot() { screencapture -x "dist/shots/$1.png" || echo "no picture $1"; }
+shot() {
+  screencapture -x "dist/shots/$1.png" || { echo "no picture $1"; return; }
+  if [ -n "${SHOTS_IN_LOG:-}" ]; then
+    sips -Z 1400 -s format jpeg -s formatOptions 60 "dist/shots/$1.png" --out /tmp/shot.jpg >/dev/null
+    echo "SHOT $1 $(base64 -i /tmp/shot.jpg | tr -d '\n')"
+  fi
+}
 mkdir -p dist/shots
 sw_vers; uname -m
+if [ -n "${LANGUAGE:-}" ]; then defaults write -g AppleLanguages -array "$LANGUAGE"; fi
 
 hdiutil attach -quiet -nobrowse -mountpoint /tmp/kimia-dmg dist/Kimia-*-macos.dmg
 rm -rf /Applications/Kimia.app
@@ -27,15 +34,15 @@ mkdir -p "$dir"
 cp samples/* "$dir/"
 
 echo "--- command line"
-cli=$app/Contents/Helpers/kimia
+cli=target/$(uname -m | sed s/arm64/aarch64/)-apple-darwin/release/kimia
 sips -s format heic "$dir/photo.png" --out "$dir/iphone.heic" >/dev/null
 for c in "iphone.heic jpg" "guide.md pdf" "guide.md docx" "rapport.docx pdf" "photo.png jpg" "photo.png webp" "draw.svg png" "data.csv xlsx" "api.json yaml"; do
   set -- $c
-  out=$( { TIMEFORMAT=%3R; time "$cli" "$dir/$1" --to "$2" -o "/tmp/kimia-$2" -q; } 2>&1 ); code=$?
+  out=$( { TIMEFORMAT=%3R; time "$cli" "$dir/$1" --to "$2" -o "/tmp/kimia-$2" >/dev/null; } 2>&1 ); code=$?
   check "$1 -> $2 (${out//$'\n'/ } s)" [ $code = 0 ]
 done
-"$cli" "$dir/guide.md" --to pdf -o "$dir/une.pdf" -q
-check "pdf -> docx" "$cli" "$dir/une.pdf" --to docx -o "$dir/retour.docx" -q
+"$cli" "$dir/guide.md" --to pdf -o "$dir/une.pdf"
+check "pdf -> docx" "$cli" "$dir/une.pdf" --to docx -o "$dir/retour.docx"
 
 echo "--- request of the Finder extension"
 url=$(python3 -c "import sys,urllib.parse as u; print('kimia://convert?to=pdf&file='+u.quote(sys.argv[1]))" "$dir/guide.md")
@@ -49,7 +56,7 @@ id=io.github.louqman-ets.kimia.finder
 pluginkit -a $app/Contents/PlugIns/KimiaFinder.appex
 pluginkit -e use -i $id
 pluginkit -m -v -i $id
-check "known to macOS" bash -c "pluginkit -m -i $id | grep -q kimia"
+check "known to macOS" bash -c "pluginkit -m -i $id | grep kimia"
 killall Finder; sleep 3
 open -R "$dir/guide.md"
 check "started by the Finder" wait_for pgrep -x KimiaFinder
@@ -75,20 +82,27 @@ shot window-done
 osascript -e 'tell application "Kimia" to quit' ; killall Kimia 2>/dev/null
 
 echo "--- right-click for real"
+open -R "$dir/guide.md"
+sleep 2
 osascript <<'A'
-tell application "Finder" to activate
+tell application "Finder"
+  activate
+  set current view of window 1 to list view
+end tell
 delay 1
 tell application "System Events" to tell process "Finder"
-  try
-    set f to (first UI element of (first scroll area of (first splitter group of (first splitter group of window 1))) whose focused is true)
-    perform action "AXShowMenu" of f
-  on error e
-    log e
-  end try
+  set o to outline 1 of scroll area 1 of splitter group 1 of splitter group 1 of window 1
+  perform action "AXShowMenu" of UI element 1 of (first row of o whose selected is true)
 end tell
 A
 sleep 2
 shot finder-menu
+osascript -e 'tell application "System Events" to keystroke "Conv"' -e 'delay 1' -e 'tell application "System Events" to key code 124' -e 'delay 1'
+shot finder-submenu
+n=$(ls "$dir" | wc -l)
+osascript -e 'tell application "System Events" to key code 36'
+made() { [ "$(ls "$dir" | wc -l)" -gt "$n" ]; }
+check "the Finder menu converts" wait_for made
 ls -la "$dir"
 crashes=$(ls ~/Library/Logs/DiagnosticReports 2>/dev/null | grep -i kimia)
 [ -n "$crashes" ] && { echo "$crashes"; for c in $crashes; do head -c 6000 ~/Library/Logs/DiagnosticReports/$c; done; }

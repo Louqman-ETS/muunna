@@ -16,16 +16,22 @@ function Shot($name) {
     $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
     $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height
     $g = [System.Drawing.Graphics]::FromImage($i)
-    try { $g.CopyFromScreen(0, 0, 0, 0, $b.Size); $i.Save("$shots\$name.png") } catch { "no picture: $_" }
+    try { $g.CopyFromScreen(0, 0, 0, 0, $b.Size); $i.Save("$shots\$name.png") } catch { "no picture: $_"; return }
+    if ($env:SHOTS_IN_LOG) {
+        $m = New-Object System.IO.MemoryStream
+        $i.Save($m, [System.Drawing.Imaging.ImageFormat]::Jpeg)
+        "SHOT $name " + [Convert]::ToBase64String($m.ToArray())
+    }
 }
-$lang = (Get-Culture).Name
+if ($env:LANGUAGE) { Set-Culture $env:LANGUAGE }
+$lang = (Get-ItemProperty 'HKCU:\Control Panel\International').LocaleName
 "System: $([Environment]::OSVersion.VersionString), language $lang"
 
 $setup = (Get-ChildItem dist\Kimia-*-windows.exe)[0].FullName
 $p = Start-Process $setup '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -PassThru -Wait
 Check "silent install (code $($p.ExitCode))" ($p.ExitCode -eq 0)
 $app = "$env:LOCALAPPDATA\Programs\Kimia\Kimia.exe"
-$cli = "$env:LOCALAPPDATA\Programs\Kimia\bin\kimia.exe"
+$cli = (Resolve-Path target\release\kimia.exe).Path
 Check 'app installed' (Test-Path $app)
 
 $dir = "$env:USERPROFILE\Desktop\Été & essais"
@@ -35,11 +41,11 @@ Copy-Item samples\* $dir
 '--- command line'
 foreach ($c in @('guide.md pdf', 'guide.md docx', 'rapport.docx pdf', 'photo.png jpg', 'photo.png webp', 'draw.svg png', 'data.csv xlsx', 'api.json yaml')) {
     $f, $to = $c.Split(' ')
-    $t = Measure-Command { & $cli "$dir\$f" --to $to -o "$env:TEMP\kimia-$to" -q }
+    $t = Measure-Command { & $cli "$dir\$f" --to $to -o "$env:TEMP\kimia-$to" | Out-Null }
     Check ("{0} -> {1} in {2:N0} ms" -f $f, $to, $t.TotalMilliseconds) ($LASTEXITCODE -eq 0)
 }
-& $cli "$dir\guide.md" --to pdf -o "$dir\une.pdf" -q
-& $cli "$dir\une.pdf" --to docx -o "$dir\retour.docx" -q
+& $cli "$dir\guide.md" --to pdf -o "$dir\une.pdf"
+& $cli "$dir\une.pdf" --to docx -o "$dir\retour.docx"
 Check 'pdf -> docx' (Test-Path "$dir\retour.docx")
 
 '--- entries of the full right-click menu'
