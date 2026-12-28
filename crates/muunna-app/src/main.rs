@@ -1,5 +1,6 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+use muunna_app::model::Goal;
 use muunna_core::Format;
 use std::path::PathBuf;
 
@@ -12,8 +13,8 @@ mod win;
 enum Start {
     /// `Muunna [files]`: open the window.
     Window(Vec<PathBuf>),
-    /// `Muunna --convert pdf files`: convert without a window, from the right-click menu.
-    Quiet(Format, Vec<PathBuf>),
+    /// `Muunna --convert pdf files` or `--compress files`: without a window, from the right-click menu.
+    Quiet(Goal, Vec<PathBuf>),
     /// `Muunna --register` and `--unregister`: right-click menu of File Explorer.
     #[cfg_attr(not(windows), allow(dead_code))]
     Menu(bool),
@@ -34,8 +35,9 @@ fn parse() -> Option<Start> {
         "--convert" => {
             args.next();
             let to = Format::from_ext(args.next()?.to_str()?)?;
-            Some(Start::Quiet(to, args.map(PathBuf::from).collect()))
+            Some(Start::Quiet(Goal::To(to), args.map(PathBuf::from).collect()))
         }
+        "--compress" => Some(Start::Quiet(Goal::Lighter, args.skip(1).map(PathBuf::from).collect())),
         "--register" => Some(Start::Menu(true)),
         "--refresh" => Some(Start::Refresh),
         "--update" => Some(Start::Update),
@@ -59,12 +61,12 @@ fn main() {
     {
         // No window here, but the rest runs, which is enough for the tests.
         match start {
-            Start::Quiet(to, files) => {
-                let failed = muunna_app::model::convert_quietly(&files, to);
-                for (f, e) in &failed {
+            Start::Quiet(goal, files) => {
+                let told = muunna_app::model::quietly(&files, goal);
+                for (f, e) in told.iter().flat_map(|t| &t.1) {
                     eprintln!("{}: {e}", f.display());
                 }
-                std::process::exit(i32::from(!failed.is_empty()));
+                std::process::exit(i32::from(told.is_some()));
             }
             Start::Window(_) | Start::Menu(_) | Start::ShortMenu(_) | Start::Refresh | Start::Update => {
                 eprintln!("The Muunna window exists on macOS and Windows. Use the `muunna` command here.");

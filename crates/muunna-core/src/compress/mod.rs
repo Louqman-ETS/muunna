@@ -34,6 +34,11 @@ pub fn result(from: Format) -> Option<Format> {
     })
 }
 
+/// Whether this computer can make such a file lighter.
+pub fn offered(from: Format) -> bool {
+    result(from).is_some() && (from.kind() != Kind::Video || crate::external::ffmpeg().is_some())
+}
+
 /// Name of the result: the one of the original, then `suffix`.
 pub fn output(input: &Path, from: Format, suffix: &str, dir: Option<&Path>) -> PathBuf {
     let stem = input.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();

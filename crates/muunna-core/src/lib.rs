@@ -16,7 +16,7 @@ pub mod sheet;
 mod pdf_word;
 mod word;
 
-pub use convert::{Job, Options, Outcome, common_targets, convert, default_output, menu_targets, targets};
+pub use convert::{Job, Menu, Options, Outcome, common_targets, convert, default_output, menu, targets};
 pub use format::{Fidelity, Format, Kind};
 
 #[derive(Debug, thiserror::Error)]

@@ -3,6 +3,7 @@
 mod window;
 
 use crate::Start;
+use muunna_app::model::{Goal, Mode};
 use muunna_app::{model, text, update};
 use muunna_core::Format;
 use objc2::rc::Retained;
@@ -20,10 +21,9 @@ pub fn main(start: Start) {
     text::set_language(&lang);
     let app = NSApplication::sharedApplication(mtm);
     let files = match start {
-        Start::Quiet(to, files) => {
-            let failed = model::convert_quietly(&files, to);
-            if !failed.is_empty() {
-                alert(&failed, mtm);
+        Start::Quiet(goal, files) => {
+            if let Some((title, list)) = model::quietly(&files, goal) {
+                alert(title, &list, mtm);
                 std::process::exit(1);
             }
             return;
@@ -43,33 +43,35 @@ fn to_front(app: &NSApplication) {
     app.activateIgnoringOtherApps(true);
 }
 
-fn alert(failed: &[(PathBuf, String)], mtm: MainThreadMarker) {
+fn alert(title: &str, list: &[(PathBuf, String)], mtm: MainThreadMarker) {
     let lines: Vec<String> =
-        failed.iter().take(10).map(|(f, e)| format!("{}\n{e}", f.file_name().unwrap_or(f.as_os_str()).to_string_lossy())).collect();
+        list.iter().take(10).map(|(f, e)| format!("{}\n{e}", f.file_name().unwrap_or(f.as_os_str()).to_string_lossy())).collect();
     let a = NSAlert::new(mtm);
     a.setAlertStyle(NSAlertStyle::Warning);
-    a.setMessageText(&NSString::from_str(text::failed_title()));
+    a.setMessageText(&NSString::from_str(title));
     a.setInformativeText(&NSString::from_str(&lines.join("\n\n")));
     to_front(&NSApplication::sharedApplication(mtm));
     a.runModal();
 }
 
-/// What the Finder extension asks for: `muunna://convert?to=pdf&file=…` or `muunna://open?file=…`.
+/// What the Finder extension asks for: `muunna://convert?to=pdf&file=…`, `muunna://compress?file=…`
+/// or `muunna://open?file=…`.
 struct Request {
-    to: Option<Format>,
+    goal: Option<Goal>,
     files: Vec<PathBuf>,
 }
 
 fn request(url: &NSURL) -> Option<Request> {
     if url.isFileURL() {
-        return Some(Request { to: None, files: vec![PathBuf::from(url.path()?.to_string())] });
+        return Some(Request { goal: None, files: vec![PathBuf::from(url.path()?.to_string())] });
     }
     let parts = NSURLComponents::componentsWithURL_resolvingAgainstBaseURL(url, false)?;
-    let mut r = Request { to: None, files: Vec::new() };
+    let lighter = parts.host().is_some_and(|h| h.to_string() == "compress");
+    let mut r = Request { goal: lighter.then_some(Goal::Lighter), files: Vec::new() };
     for q in parts.queryItems()?.iter() {
         let value = q.value()?.to_string();
         match q.name().to_string().as_str() {
-            "to" => r.to = Some(Format::from_ext(&value)?),
+            "to" => r.goal = Some(Goal::To(Format::from_ext(&value)?)),
             // Any program can open such an address, so it can only name existing local files,
             // and a conversion never replaces or removes anything.
             "file" => r.files.extend(Some(PathBuf::from(value)).filter(|p| p.is_absolute() && p.is_file())),
@@ -116,8 +118,15 @@ define_class!(
         fn open_urls(&self, _: &NSApplication, urls: &NSArray<NSURL>) {
             let mut open = Vec::new();
             for r in urls.iter().filter_map(|u| request(&u)) {
-                match r.to {
-                    Some(to) => self.convert(r.files, to),
+                match r.goal {
+                    Some(goal) if model::needs_window(&r.files, goal) => {
+                        self.ivars().asked.set(true);
+                        self.show(r.files);
+                        if let Some(w) = self.ivars().window.get() {
+                            w.set_mode(Mode::Compress);
+                        }
+                    }
+                    Some(goal) => self.work(r.files, goal),
                     None => open.extend(r.files),
                 }
             }
@@ -186,18 +195,18 @@ impl Delegate {
         to_front(&app);
     }
 
-    fn convert(&self, files: Vec<PathBuf>, to: Format) {
+    fn work(&self, files: Vec<PathBuf>, goal: Goal) {
         let iv = self.ivars();
         iv.asked.set(true);
         iv.quiet.set(iv.quiet.get() + 1);
         std::thread::spawn(move || {
             let busy = update::busy();
-            let failed = model::convert_quietly(&files, to);
+            let told = model::quietly(&files, goal);
             drop(busy);
             dispatch2::DispatchQueue::main().exec_async(move || {
                 let mtm = MainThreadMarker::new().expect("main queue");
-                if !failed.is_empty() {
-                    alert(&failed, mtm);
+                if let Some((title, list)) = &told {
+                    alert(title, list, mtm);
                 }
                 let app = NSApplication::sharedApplication(mtm);
                 let Some(d) = app.delegate().and_then(|d| d.downcast::<Delegate>().ok()) else { return };
