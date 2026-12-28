@@ -5,9 +5,15 @@
 pub mod audio;
 pub mod images;
 mod jpeg;
+#[cfg(any(windows, target_os = "macos", test))]
+mod mp4;
 pub mod office;
 pub mod pdf;
 pub mod video;
+#[cfg(target_os = "macos")]
+mod video_mac;
+#[cfg(windows)]
+mod video_windows;
 
 use crate::convert::{Pending, save};
 use crate::{Error, Format, Kind, Result};
@@ -27,6 +33,8 @@ pub fn result(from: Format) -> Option<Format> {
         Format::Jpeg | Format::Png | Format::Webp | Format::Pdf => from,
         Format::Docx | Format::Xlsx | Format::Pptx | Format::Odt | Format::Ods | Format::Odp | Format::Epub => from,
         Format::Wav | Format::Aiff => Format::Flac,
+        // Windows itself only makes MP4 files.
+        Format::Mov | Format::Mkv if cfg!(windows) && !ffmpeg() => Format::Mp4,
         Format::Mp4 | Format::Mov | Format::Mkv => from,
         Format::Avi => Format::Mp4,
         Format::Bmp | Format::Tga | Format::Ppm => Format::Png,
@@ -36,7 +44,29 @@ pub fn result(from: Format) -> Option<Format> {
 
 /// Whether this computer can make such a file lighter.
 pub fn offered(from: Format) -> bool {
-    result(from).is_some() && (from.kind() != Kind::Video || crate::external::ffmpeg().is_some())
+    match from {
+        Format::Mp4 | Format::Mov => ffmpeg() || cfg!(any(windows, target_os = "macos")),
+        Format::Mkv | Format::Avi => ffmpeg() || cfg!(windows),
+        _ => result(from).is_some(),
+    }
+}
+
+fn ffmpeg() -> bool {
+    // Lets the tests try the means of the system on a computer that has FFmpeg.
+    crate::external::ffmpeg().is_some() && std::env::var_os("MUUNNA_SYSTEM_VIDEO").is_none()
+}
+
+/// The one of the user when there is one: it measures better qualities. Otherwise the system.
+fn video_engine<'a>(input: &'a Path, to: Format, stop: &'a (dyn Fn() -> bool + Sync)) -> Result<Box<dyn video::Engine + 'a>> {
+    if ffmpeg() {
+        return Ok(Box::new(video::Ffmpeg::new(input, to, stop)?));
+    }
+    #[cfg(windows)]
+    return Ok(Box::new(video_windows::System::new(input, stop)?));
+    #[cfg(target_os = "macos")]
+    return Ok(Box::new(video_mac::System::new(input, to == Format::Mov, stop)?));
+    #[cfg(not(any(windows, target_os = "macos")))]
+    Err(Error::MissingTool("FFmpeg"))
 }
 
 /// Name of the result: the one of the original, then `suffix`.
@@ -61,8 +91,8 @@ fn run(input: &Path, output: &Path, cancel: &AtomicBool) -> Result<Compressed> {
     let stop = || cancel.load(Ordering::Relaxed);
     if from.kind() == Kind::Video {
         let p = Pending::new(output)?;
-        let mut engine = video::Ffmpeg::new(input, result(from).unwrap_or(from), &stop)?;
-        if !video::run(&mut engine, &p.tmp, &stop)? {
+        let mut engine = video_engine(input, result(from).unwrap_or(from), &stop)?;
+        if !video::run(engine.as_mut(), &p.tmp, &stop)? {
             return Ok(Compressed::Already);
         }
         let after = std::fs::metadata(&p.tmp)?.len();
