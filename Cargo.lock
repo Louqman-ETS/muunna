@@ -2224,6 +2224,7 @@ dependencies = [
  "resvg 0.51.0",
  "roxmltree",
  "rust_xlsxwriter",
+ "rustix",
  "rustybuzz",
  "serde_json",
  "sevenz-rust2",

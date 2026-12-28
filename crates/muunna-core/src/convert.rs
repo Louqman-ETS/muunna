@@ -182,21 +182,61 @@ impl Pending {
     }
 
     fn commit(mut self) -> Result<PathBuf> {
-        static LOCK: Mutex<()> = Mutex::new(());
         // Two conversions finishing together must not pick the same free name.
-        let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        if self.out.exists() {
-            let name = self.out.file_name().and_then(|n| n.to_str()).unwrap_or("file").to_string();
-            let (stem, ext) = match name.strip_suffix(".tar.gz") {
-                Some(s) => (s, "tar.gz"),
-                None => name.rsplit_once('.').unwrap_or((&name, "")),
-            };
-            self.out = free_name(self.out.parent().unwrap_or(Path::new("")), stem, ext);
+        let name = self.out.file_name().and_then(|n| n.to_str()).unwrap_or("file");
+        let dot = name.strip_suffix(".tar.gz").map(str::len).or_else(|| name.rfind('.')).unwrap_or(name.len());
+        let (stem, ext) = name.split_at(dot);
+        let mut path = self.out.clone();
+        let mut n = 2;
+        loop {
+            match rename_new(&self.tmp, &path) {
+                Ok(()) => {
+                    self.done = true;
+                    return Ok(path);
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists || path.is_dir() => {
+                    path = self.out.with_file_name(format!("{stem} ({n}){ext}"));
+                    n += 1;
+                }
+                Err(e) => return Err(e.into()),
+            }
         }
-        std::fs::rename(&self.tmp, &self.out)?;
-        self.done = true;
-        Ok(self.out.clone())
     }
+}
+
+/// Publish the complete file only if another process has not claimed its name.
+fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        use windows::{Win32::Storage::FileSystem::MoveFileW, core::HSTRING};
+        // Both names are in the same directory. Use verbatim paths beyond MAX_PATH.
+        let from = std::fs::canonicalize(from)?;
+        let to = from.with_file_name(to.file_name().ok_or(std::io::ErrorKind::InvalidInput)?);
+        // SAFETY: both strings live through the call and MoveFileW never replaces a file.
+        unsafe { MoveFileW(&HSTRING::from(from.as_path()), &HSTRING::from(to.as_path())) }.map_err(Into::into)
+    }
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    {
+        use rustix::fs::{CWD, RenameFlags, renameat_with};
+        renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE).map_err(Into::into)
+    }
+    #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+    {
+        std::fs::hard_link(from, to)?;
+        std::fs::remove_file(from)
+    }
+}
+
+#[test]
+fn publishing_to_a_claimed_name_preserves_both_files() {
+    let out = std::env::temp_dir().join("muunna.txt");
+    let a = Pending::new(&out).unwrap();
+    let b = Pending::new(&out).unwrap();
+    std::fs::write(&a.tmp, "first").unwrap();
+    std::fs::write(&b.tmp, "second").unwrap();
+    assert_eq!(rename_new(&b.tmp, &a.tmp).unwrap_err().kind(), std::io::ErrorKind::AlreadyExists);
+    assert_eq!(std::fs::read_to_string(&a.tmp).unwrap(), "first");
+    assert_eq!(std::fs::read_to_string(&b.tmp).unwrap(), "second");
 }
 
 impl Drop for Pending {
