@@ -53,6 +53,7 @@ texts! {
     menu_close = "Fermer la fenêtre", "Close window";
     menu_minimize = "Placer dans le Dock", "Minimize";
     allow_right_click = "Ajouter « Convertir » au clic droit du Finder…", "Add “Convert” to the Finder right-click menu…";
+    short_menu_failed = "« Convertir » n’a pas pu être ajouté au menu court", "“Convert” could not be added to the short menu";
     right_click = "« Convertir » au clic droit", "“Convert” in the right-click menu";
 }
 

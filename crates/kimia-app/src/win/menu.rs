@@ -45,7 +45,7 @@ fn changed() {
     unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None) };
 }
 
-/// Whether `menu.ps1` has added the short menu of Windows 11, which also shows in the full one.
+/// Whether `short.rs` has added the short menu of Windows 11, which also shows in the full one.
 pub fn short() -> bool {
     std::env::current_exe().is_ok_and(|e| e.with_file_name("short-menu.txt").exists())
 }

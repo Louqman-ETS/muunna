@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- "Convert" in the short right-click menu of Windows 11. This package holds no file:
-     it only tells Windows about the library installed beside Kimia.exe. See menu.ps1. -->
+     it only tells Windows about the library installed beside Kimia.exe. See `short.rs` in the app. -->
 <Package
   xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
   xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"

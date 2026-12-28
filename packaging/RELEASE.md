@@ -1,3 +1,8 @@
+## 0.2.1
+**Plus de terminal à l'installation.** L'ajout de « Convertir » au menu court du clic droit de Windows 11 ouvrait un terminal un instant, juste quand Kimia s'ouvrait. Kimia s'en charge maintenant elle-même.
+
+*No more terminal while installing: Kimia now adds “Convert” to the short right-click menu of Windows 11 by itself.*
+
 ## 0.2.0
 **Word et PDF gardent la mise en page, dans les deux sens.**
 - Word vers PDF : mêmes pages, polices, tableaux, en-têtes, colonnes et images, sans avoir besoin de Word.

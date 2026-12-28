@@ -35,15 +35,35 @@ fr.ShortMenu=Ajouter aussi « Convertir » au menu court du clic droit (demande 
 [Files]
 Source: "..\..\dist\Kimia\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
 
+[InstallDelete]
+Type: files; Name: "{app}\menu.ps1"
+Type: files; Name: "{app}\kimia_shell.*.old"
+
 [Icons]
 Name: "{userprograms}\Kimia"; Filename: "{app}\Kimia.exe"
 
 [Run]
 Filename: "{app}\Kimia.exe"; Parameters: "--register"; Flags: runhidden
 ; Windows 11 only: Windows 10 has a single menu.
-Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{app}\menu.ps1"""; Description: "{cm:ShortMenu}"; Flags: postinstall runhidden skipifsilent; MinVersion: 10.0.22000; Check: FileExists(ExpandConstant('{app}\KimiaMenu.msix'))
+Filename: "{app}\Kimia.exe"; Parameters: "--short-menu"; Description: "{cm:ShortMenu}"; Flags: postinstall runhidden skipifsilent; MinVersion: 10.0.22000; Check: FileExists(ExpandConstant('{app}\KimiaMenu.msix'))
 Filename: "{app}\Kimia.exe"; Description: "{cm:LaunchProgram,Kimia}"; Flags: postinstall nowait skipifsilent
 
 [UninstallRun]
 Filename: "{app}\Kimia.exe"; Parameters: "--unregister"; Flags: runhidden; RunOnceId: "menu"
-Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\menu.ps1"" -Remove"; Flags: runhidden; RunOnceId: "shortmenu"; MinVersion: 10.0.22000
+Filename: "{app}\Kimia.exe"; Parameters: "--no-short-menu"; Flags: runhidden; RunOnceId: "shortmenu"; MinVersion: 10.0.22000
+
+[UninstallDelete]
+Type: files; Name: "{app}\kimia_shell.*.old"
+
+[Code]
+// File Explorer may be using the library of the short menu. A library in use can be renamed, not
+// replaced: so nothing of the user has to be closed.
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Name: String;
+begin
+  Name := ExpandConstant('{app}\kimia_shell');
+  if FileExists(Name + '.dll') then
+    RenameFile(Name + '.dll', Name + '.' + GetDateTimeString('yyyymmddhhnnss', #0, #0) + '.old');
+  Result := '';
+end;

@@ -29,7 +29,7 @@ pub fn main(start: Start) {
             return;
         }
         // The Finder menu is an extension turned on in System Settings, not something to install.
-        Start::Menu(_) => return,
+        Start::Menu(_) | Start::ShortMenu(_) => return,
         Start::Window(f) => f,
     };
     let delegate = Delegate::new(files, mtm);

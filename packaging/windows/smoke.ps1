@@ -10,6 +10,11 @@ function WaitFor([scriptblock]$what, $seconds = 20) {
     $false
 }
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+. "$PSScriptRoot\consoles.ps1"
+function Quiet($name, $seconds, [scriptblock]$what) {
+    $seen = Watch $seconds $what
+    Check "no terminal: $name $($seen -join ' ; ')" ($seen.Count -eq 0)
+}
 New-Item -ItemType Directory dist\shots -Force | Out-Null
 $shots = (Resolve-Path dist\shots).Path
 function Shot($name) {
@@ -28,7 +33,8 @@ $lang = (Get-ItemProperty 'HKCU:\Control Panel\International').LocaleName
 "System: $([Environment]::OSVersion.VersionString), language $lang"
 
 $setup = (Get-ChildItem dist\Kimia-*-windows.exe)[0].FullName
-$p = Start-Process $setup '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -PassThru -Wait
+Check 'a terminal would be noticed' ((Watch 3 { Start-Process cmd '/c timeout 1' }).Count -gt 0)
+Quiet 'installation' 1 { $script:p = Start-Process $setup '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -PassThru -Wait }
 Check "silent install (code $($p.ExitCode))" ($p.ExitCode -eq 0)
 $app = "$env:LOCALAPPDATA\Programs\Kimia\Kimia.exe"
 $cli = (Resolve-Path target\release\kimia.exe).Path
@@ -59,11 +65,11 @@ $line = $command.Replace('%1', "$dir\guide.md")
 $exe, $rest = $line -split '(?<=\.exe")\s', 2
 $p = Start-Process $exe.Trim('"') $rest -PassThru -Wait
 Check "menu command makes the pdf next to the original (code $($p.ExitCode))" (Test-Path "$dir\guide.pdf")
-Start-Process $exe.Trim('"') $rest -Wait
+Quiet 'conversion' 1 { Start-Process $exe.Trim('"') $rest -Wait }
 Check 'a second time keeps the first result' (Test-Path "$dir\guide (2).pdf")
 
 '--- window'
-$w = Start-Process $app -PassThru
+Quiet 'first start' 5 { $script:w = Start-Process $app -PassThru }
 Check 'window opens' (WaitFor { $w.Refresh(); $w.HasExited -or $w.MainWindowHandle -ne 0 })
 Start-Sleep 3
 Shot 'window-empty'
@@ -134,8 +140,11 @@ try {
 } catch { Check "right-click: $_" $false }
 '--- short menu of Windows 11'
 try {
-    & "$env:LOCALAPPDATA\Programs\Kimia\menu.ps1"
+    # Without the rights of an administrator first, like for a user: the app asks for them by itself.
+    Quiet 'short menu' 15 { runas /trustlevel:0x20000 "`"$app`" --short-menu" }
     Check 'package registered' ([bool](Get-AppxPackage Kimia.Menu))
+    if (-not (Get-AppxPackage Kimia.Menu)) { Quiet 'short menu, as administrator' 1 { Start-Process $app '--short-menu' -Wait } }
+    Check 'package registered at last' ([bool](Get-AppxPackage Kimia.Menu))
     $class = [Type]::GetTypeFromCLSID('6b1d7a52-0c5e-4f43-9d0a-3f6c2b8e71a4')
     $object = [Activator]::CreateInstance($class)
     Check 'Windows loads the menu library' ($null -ne $object)
@@ -155,8 +164,12 @@ try {
 Get-ChildItem $dir | ForEach-Object { "      $($_.Name)  $($_.Length)" }
 
 '--- uninstall'
-& "$env:LOCALAPPDATA\Programs\Kimia\menu.ps1" -Remove
+# Over itself, while Explorer holds the library of the menu.
+Quiet 'installation over the last one' 1 { $script:p = Start-Process $setup '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -PassThru -Wait }
+Check "installs over itself (code $($p.ExitCode))" ($p.ExitCode -eq 0)
+Check 'the short menu is still there' ((Get-AppxPackage Kimia.Menu) -and (Test-Path "$env:LOCALAPPDATA\Programs\Kimia\kimia_shell.dll"))
 $p = Start-Process "$env:LOCALAPPDATA\Programs\Kimia\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -PassThru -Wait
+Check 'package removed' (-not (Get-AppxPackage Kimia.Menu))
 Check 'menu entries removed' (-not (Test-Path -LiteralPath $key))
 "$bad failed"
 exit $bad

@@ -20,7 +20,7 @@ Copy-Item "$release\kimia-app.exe" "$out\Kimia.exe"
 Copy-Item "$release\kimia_shell.dll" $out
 Copy-Item LICENSE, THIRD-PARTY-NOTICES.txt, packaging\icon\kimia.ico $out
 
-# The package of the short menu of Windows 11. Unsigned packages must carry this publisher.
+# The package of the short menu of Windows 11. Unsigned packages must carry this publisher (also in short.rs).
 $makeappx = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\makeappx.exe" -ErrorAction Ignore | Sort-Object FullName | Select-Object -Last 1
 if ($makeappx) {
     $menu = 'dist\menu'
@@ -31,7 +31,6 @@ if ($makeappx) {
     & $makeappx pack /nv /o /d $menu /p "$out\KimiaMenu.msix"
     if ($LASTEXITCODE) { exit $LASTEXITCODE }
     Remove-Item $menu -Recurse
-    Copy-Item packaging\windows\menu.ps1 $out
 }
 
 $iscc = @("$env:ProgramFiles\Inno Setup 6\ISCC.exe", "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe") |

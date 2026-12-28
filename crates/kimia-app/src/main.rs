@@ -17,6 +17,9 @@ enum Start {
     /// `Kimia --register` and `--unregister`: right-click menu of File Explorer.
     #[cfg_attr(not(windows), allow(dead_code))]
     Menu(bool),
+    /// `Kimia --short-menu` and `--no-short-menu`: short right-click menu of Windows 11.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    ShortMenu(bool),
 }
 
 fn parse() -> Option<Start> {
@@ -30,6 +33,8 @@ fn parse() -> Option<Start> {
         }
         "--register" => Some(Start::Menu(true)),
         "--unregister" => Some(Start::Menu(false)),
+        "--short-menu" => Some(Start::ShortMenu(true)),
+        "--no-short-menu" => Some(Start::ShortMenu(false)),
         _ => Some(Start::Window(args.map(PathBuf::from).filter(|p| !p.to_string_lossy().starts_with("-psn")).collect())),
     }
 }
@@ -51,7 +56,7 @@ fn main() {
                 }
                 std::process::exit(i32::from(!failed.is_empty()));
             }
-            Start::Window(_) | Start::Menu(_) => {
+            Start::Window(_) | Start::Menu(_) | Start::ShortMenu(_) => {
                 eprintln!("The Kimia window exists on macOS and Windows. Use the `kimia` command here.");
                 std::process::exit(2);
             }

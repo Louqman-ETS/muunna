@@ -2,6 +2,7 @@
 
 mod dialogs;
 mod menu;
+mod short;
 mod window;
 
 use crate::Start;
@@ -55,6 +56,7 @@ pub fn main(start: Start) {
             let r = if on { menu::register() } else { menu::unregister() };
             std::process::exit(i32::from(r.is_err()));
         }
+        Start::ShortMenu(on) => std::process::exit(short::main(on)),
         Start::Window(files) => {
             // One window for all: later starts pass their files to it.
             // SAFETY: the handle is kept open on purpose until the process ends.
