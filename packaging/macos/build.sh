@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds dist/Kimia.app and dist/Kimia-<version>-macos.dmg, for Apple and Intel processors.
+# Builds dist/Muunna.app and dist/Muunna-<version>-macos.dmg, for Apple and Intel processors.
 #   SIGN="Developer ID Application: …"  signs for distribution; without it the app is signed "ad hoc",
 #   which is enough on the Mac that built it.
 #   TARGETS="aarch64-apple-darwin"      builds for one processor only.
@@ -12,7 +12,7 @@ export MACOSX_DEPLOYMENT_TARGET=11.0
 
 for t in $targets; do
   rustup target add "$t"
-  cargo build --release --locked --target "$t" -p kimia-app -p kimia-finder
+  cargo build --release --locked --target "$t" -p muunna-app -p muunna-finder
 done
 join() { # name, destination
   local list=()
@@ -20,15 +20,15 @@ join() { # name, destination
   lipo -create "${list[@]}" -output "$2"
 }
 
-app=dist/Kimia.app
-ext=$app/Contents/PlugIns/KimiaFinder.appex
+app=dist/Muunna.app
+ext=$app/Contents/PlugIns/MuunnaFinder.appex
 rm -rf dist
 mkdir -p $app/Contents/{MacOS,Resources} $ext/Contents/MacOS
-join kimia-app $app/Contents/MacOS/Kimia
-join kimia-finder $ext/Contents/MacOS/KimiaFinder
+join muunna-app $app/Contents/MacOS/Muunna
+join muunna-finder $ext/Contents/MacOS/MuunnaFinder
 sed "s/VERSION/$version/" $here/Info.plist > $app/Contents/Info.plist
 sed "s/VERSION/$version/" $here/Finder.plist > $ext/Contents/Info.plist
-cp packaging/icon/Kimia.icns $app/Contents/Resources/
+cp packaging/icon/Muunna.icns $app/Contents/Resources/
 cp -R $here/fr.lproj $here/en.lproj $app/Contents/Resources/
 cp LICENSE THIRD-PARTY-NOTICES.txt $app/Contents/Resources/
 plutil -lint $app/Contents/Info.plist $ext/Contents/Info.plist
@@ -42,6 +42,6 @@ codesign --verify --strict --deep $app
 stage=$(mktemp -d)
 cp -R $app "$stage/"
 ln -s /Applications "$stage/Applications"
-hdiutil create -quiet -volname Kimia -srcfolder "$stage" -format ULFO "dist/Kimia-$version-macos.dmg"
+hdiutil create -quiet -volname Muunna -srcfolder "$stage" -format ULFO "dist/Muunna-$version-macos.dmg"
 rm -rf "$stage"
 ls -la dist

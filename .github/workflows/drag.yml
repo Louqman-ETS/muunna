@@ -18,7 +18,7 @@ jobs:
         shell: powershell
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
-          $app = "$env:LOCALAPPDATA\Programs\Kimia\Kimia.exe"
+          $app = "$env:LOCALAPPDATA\Programs\Muunna\Muunna.exe"
           function Install($file) { Start-Process $file '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait }
           function Follow($name) { ./packaging/windows/drag.ps1 -Exe $app -Name $name }
           ./packaging/windows/drag.ps1 -Exe notepad.exe -Title Notepad -Name 'Notepad '
@@ -26,7 +26,7 @@ jobs:
           Install (Get-ChildItem old\*.exe).FullName
           Follow 'before  '
           if ("${{ inputs.run }}") {
-            gh run download ${{ inputs.run }} -n Kimia-Windows -D new
+            gh run download ${{ inputs.run }} -n Muunna-Windows -D new
             Install (Get-ChildItem new\*.exe).FullName
             Follow 'after   '
             ./packaging/windows/drag.ps1 -Exe notepad.exe -Title Notepad -Name 'Notepad '

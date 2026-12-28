@@ -1,5 +1,5 @@
 # Runs a script block and lists every console window that shows on the screen meanwhile.
-#   . consoles.ps1; Watch 20 { Start-Process Kimia.exe }
+#   . consoles.ps1; Watch 20 { Start-Process Muunna.exe }
 Add-Type @'
 using System; using System.Collections.Generic; using System.Diagnostics; using System.Runtime.InteropServices; using System.Text; using System.Threading;
 public static class Consoles {

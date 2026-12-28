@@ -2,10 +2,10 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<key>CFBundleIdentifier</key><string>io.github.louqman-ets.kimia.finder</string>
-	<key>CFBundleName</key><string>Kimia</string>
-	<key>CFBundleDisplayName</key><string>Kimia</string>
-	<key>CFBundleExecutable</key><string>KimiaFinder</string>
+	<key>CFBundleIdentifier</key><string>io.github.louqman-ets.muunna.finder</string>
+	<key>CFBundleName</key><string>Muunna</string>
+	<key>CFBundleDisplayName</key><string>Muunna</string>
+	<key>CFBundleExecutable</key><string>MuunnaFinder</string>
 	<key>CFBundlePackageType</key><string>XPC!</string>
 	<key>CFBundleShortVersionString</key><string>VERSION</string>
 	<key>CFBundleVersion</key><string>VERSION</string>
@@ -17,7 +17,7 @@
 	<dict>
 		<key>NSExtensionAttributes</key><dict/>
 		<key>NSExtensionPointIdentifier</key><string>com.apple.FinderSync</string>
-		<key>NSExtensionPrincipalClass</key><string>KimiaFinderSync</string>
+		<key>NSExtensionPrincipalClass</key><string>MuunnaFinderSync</string>
 	</dict>
 </dict>
 </plist>

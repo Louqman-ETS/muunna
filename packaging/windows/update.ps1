@@ -3,24 +3,24 @@
 $ErrorActionPreference = 'Stop'
 Set-Location "$PSScriptRoot\..\.."
 . "$PSScriptRoot\tools.ps1"
-$setup = (Get-ChildItem dist\Kimia-*-windows.exe)[0].FullName
-$new = (Get-FileHash dist\Kimia\Kimia.exe).Hash
-$home1 = "$env:LOCALAPPDATA\Programs\Kimia"
-$app = "$home1\Kimia.exe"
-$folder = "$env:LOCALAPPDATA\Kimia\updates"
+$setup = (Get-ChildItem dist\Muunna-*-windows.exe)[0].FullName
+$new = (Get-FileHash dist\Muunna\Muunna.exe).Hash
+$home1 = "$env:LOCALAPPDATA\Programs\Muunna"
+$app = "$home1\Muunna.exe"
+$folder = "$env:LOCALAPPDATA\Muunna\updates"
 
-$env:KIMIA_API = 'http://127.0.0.1:8127'; $env:KIMIA_AS = '0.0.1'
-cargo build --release --locked -p kimia-app --bin kimia-app
+$env:MUUNNA_API = 'http://127.0.0.1:8127'; $env:MUUNNA_AS = '0.0.1'
+cargo build --release --locked -p muunna-app --bin muunna-app
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
-$env:KIMIA_API = $null; $env:KIMIA_AS = $null
-Copy-Item target\release\kimia-app.exe dist\old.exe
+$env:MUUNNA_API = $null; $env:MUUNNA_AS = $null
+Copy-Item target\release\muunna-app.exe dist\old.exe
 
 function Serve($mode) {
     if ($script:server) { $script:server | Stop-Process -Force }
     $script:server = Start-Process python "packaging\update-server.py 8127 `"$setup`" $mode" -PassThru -NoNewWindow -RedirectStandardOutput dist\server.txt
     Start-Sleep 2
 }
-function Old { Get-Process Kimia -ErrorAction Ignore | Stop-Process -Force; Start-Sleep 1; Copy-Item dist\old.exe $app -Force }
+function Old { Get-Process Muunna -ErrorAction Ignore | Stop-Process -Force; Start-Sleep 1; Copy-Item dist\old.exe $app -Force }
 function Now { try { (Get-FileHash $app -ErrorAction Stop).Hash } catch { '' } }
 function Again { Remove-Item "$folder\next.txt", "$folder\off.txt" -ErrorAction Ignore }
 function Press($name) {
@@ -33,7 +33,7 @@ Start-Process $setup '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait
 Start-Process $app '--short-menu' -Wait
 Start-Sleep 5
 # Has Windows load the library of the menu, so that the update meets it in use.
-$object = [Activator]::CreateInstance([Type]::GetTypeFromCLSID('6b1d7a52-0c5e-4f43-9d0a-3f6c2b8e71a4'))
+$object = [Activator]::CreateInstance([Type]::GetTypeFromCLSID('323af80a-6b66-4b3b-af77-0b44adfa3629'))
 Old; Serve; if (Test-Path $folder) { Remove-Item $folder -Recurse -Force }
 '--- found without asking anything'
 Start-Process $app
@@ -48,13 +48,13 @@ $t = Get-Date
 Quiet 'update' 1 {
     Press 'Redémarrer'
     $script:done = WaitFor { (Now) -eq $new } 60
-    $script:back = WaitFor { $k = Get-Process Kimia -ErrorAction Ignore; $k -and $k[0].MainWindowHandle -ne 0 } 30
+    $script:back = WaitFor { $k = Get-Process Muunna -ErrorAction Ignore; $k -and $k[0].MainWindowHandle -ne 0 } 30
 }
 Check ("the new version is installed, {0:N0} s in all" -f ((Get-Date) - $t).TotalSeconds) $done
 Check 'and opens by itself' $back
 Start-Sleep 3
 Shot 'update-after'
-Check 'the short menu is still there' ((Get-AppxPackage Kimia.Menu) -and (Test-Path "$home1\kimia_shell.dll") -and (Test-Path "$home1\short-menu.txt"))
+Check 'the short menu is still there' ((Get-AppxPackage Muunna.Menu) -and (Test-Path "$home1\muunna_shell.dll") -and (Test-Path "$home1\short-menu.txt"))
 $object = $null
 
 '--- installed when the window is closed'
@@ -62,13 +62,13 @@ Old; Again; Remove-Item "$folder\ready.txt" -ErrorAction Ignore
 Start-Process $app
 Check 'downloaded again' (WaitFor { Test-Path "$folder\ready.txt" } 30)
 Quiet 'closing' 1 {
-    [void](WaitFor { (Get-Process Kimia)[0].MainWindowHandle -ne 0 })
-    (Get-Process Kimia)[0].CloseMainWindow()
+    [void](WaitFor { (Get-Process Muunna)[0].MainWindowHandle -ne 0 })
+    (Get-Process Muunna)[0].CloseMainWindow()
     $script:done = WaitFor { (Now) -eq $new } 60
 }
 Check 'the new version is installed' $done
 Start-Sleep 5
-Check 'and nothing opens' (-not (Get-Process Kimia -ErrorAction Ignore))
+Check 'and nothing opens' (-not (Get-Process Muunna -ErrorAction Ignore))
 
 '--- closed before the end of the check'
 Old; Again; Remove-Item "$folder\ready.txt" -ErrorAction Ignore
@@ -108,6 +108,6 @@ Check 'is never installed' ((Now) -ne $new -and -not (Test-Path "$folder\ready.t
 Get-Content dist\server.txt | Select-Object -Last 4
 if (Test-Path "$folder\install.log") { Get-Content "$folder\install.log" | Select-String 'error|abort|in use' | Select-Object -First 10 }
 $server | Stop-Process -Force
-Get-Process Kimia -ErrorAction Ignore | Stop-Process -Force
+Get-Process Muunna -ErrorAction Ignore | Stop-Process -Force
 "$bad failed"
 exit $bad

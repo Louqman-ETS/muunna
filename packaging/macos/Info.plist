@@ -2,11 +2,11 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<key>CFBundleIdentifier</key><string>io.github.louqman-ets.kimia</string>
-	<key>CFBundleName</key><string>Kimia</string>
-	<key>CFBundleDisplayName</key><string>Kimia</string>
-	<key>CFBundleExecutable</key><string>Kimia</string>
-	<key>CFBundleIconFile</key><string>Kimia</string>
+	<key>CFBundleIdentifier</key><string>io.github.louqman-ets.muunna</string>
+	<key>CFBundleName</key><string>Muunna</string>
+	<key>CFBundleDisplayName</key><string>Muunna</string>
+	<key>CFBundleExecutable</key><string>Muunna</string>
+	<key>CFBundleIconFile</key><string>Muunna</string>
 	<key>CFBundlePackageType</key><string>APPL</string>
 	<key>CFBundleShortVersionString</key><string>VERSION</string>
 	<key>CFBundleVersion</key><string>VERSION</string>
@@ -21,8 +21,8 @@
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
-			<key>CFBundleURLName</key><string>io.github.louqman-ets.kimia</string>
-			<key>CFBundleURLSchemes</key><array><string>kimia</string></array>
+			<key>CFBundleURLName</key><string>io.github.louqman-ets.muunna</string>
+			<key>CFBundleURLSchemes</key><array><string>muunna</string></array>
 		</dict>
 	</array>
 	<key>CFBundleDocumentTypes</key>
@@ -38,8 +38,8 @@
 	<array>
 		<dict>
 			<key>NSMessage</key><string>convertFiles</string>
-			<key>NSPortName</key><string>Kimia</string>
-			<key>NSMenuItem</key><dict><key>default</key><string>Convert with Kimia…</string></dict>
+			<key>NSPortName</key><string>Muunna</string>
+			<key>NSMenuItem</key><dict><key>default</key><string>Convert with Muunna…</string></dict>
 			<key>NSSendFileTypes</key><array><string>public.data</string></array>
 			<key>NSRequiredContext</key><dict/>
 		</dict>

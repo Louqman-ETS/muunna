@@ -20,13 +20,13 @@ mkdir -p dist/shots
 sw_vers; uname -m
 if [ -n "${LANGUAGE:-}" ]; then defaults write -g AppleLanguages -array "$LANGUAGE"; fi
 
-hdiutil attach -quiet -nobrowse -mountpoint /tmp/kimia-dmg dist/Kimia-*-macos.dmg
-rm -rf /Applications/Kimia.app
-ditto /tmp/kimia-dmg/Kimia.app /Applications/Kimia.app
-hdiutil detach -quiet /tmp/kimia-dmg
-app=/Applications/Kimia.app
+hdiutil attach -quiet -nobrowse -mountpoint /tmp/muunna-dmg dist/Muunna-*-macos.dmg
+rm -rf /Applications/Muunna.app
+ditto /tmp/muunna-dmg/Muunna.app /Applications/Muunna.app
+hdiutil detach -quiet /tmp/muunna-dmg
+app=/Applications/Muunna.app
 check "signature" codesign --verify --strict --deep $app
-lipo -archs $app/Contents/MacOS/Kimia
+lipo -archs $app/Contents/MacOS/Muunna
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f $app
 
 dir="$HOME/Desktop/Été & essais"
@@ -34,52 +34,52 @@ mkdir -p "$dir"
 cp samples/* "$dir/"
 
 echo "--- command line"
-cli=target/$(uname -m | sed s/arm64/aarch64/)-apple-darwin/release/kimia
+cli=target/$(uname -m | sed s/arm64/aarch64/)-apple-darwin/release/muunna
 sips -s format heic "$dir/photo.png" --out "$dir/iphone.heic" >/dev/null
 for c in "iphone.heic jpg" "guide.md pdf" "guide.md docx" "rapport.docx pdf" "photo.png jpg" "photo.png webp" "draw.svg png" "data.csv xlsx" "api.json yaml"; do
   set -- $c
-  out=$( { TIMEFORMAT=%3R; time "$cli" "$dir/$1" --to "$2" -o "/tmp/kimia-$2" >/dev/null; } 2>&1 ); code=$?
+  out=$( { TIMEFORMAT=%3R; time "$cli" "$dir/$1" --to "$2" -o "/tmp/muunna-$2" >/dev/null; } 2>&1 ); code=$?
   check "$1 -> $2 (${out//$'\n'/ } s)" [ $code = 0 ]
 done
 "$cli" "$dir/guide.md" --to pdf -o "$dir/une.pdf"
 check "pdf -> docx" "$cli" "$dir/une.pdf" --to docx -o "$dir/retour.docx"
 
 echo "--- request of the Finder extension"
-url=$(python3 -c "import sys,urllib.parse as u; print('kimia://convert?to=pdf&file='+u.quote(sys.argv[1]))" "$dir/guide.md")
+url=$(python3 -c "import sys,urllib.parse as u; print('muunna://convert?to=pdf&file='+u.quote(sys.argv[1]))" "$dir/guide.md")
 open "$url"
 check "makes the pdf next to the original" wait_for test -f "$dir/guide.pdf"
 sleep 1
-check "the app leaves by itself" bash -c '! pgrep -x Kimia'
+check "the app leaves by itself" bash -c '! pgrep -x Muunna'
 
 echo "--- Finder extension"
-id=io.github.louqman-ets.kimia.finder
-pluginkit -a $app/Contents/PlugIns/KimiaFinder.appex
+id=io.github.louqman-ets.muunna.finder
+pluginkit -a $app/Contents/PlugIns/MuunnaFinder.appex
 pluginkit -e use -i $id
 pluginkit -m -v -i $id
-check "known to macOS" bash -c "pluginkit -m -i $id | grep kimia"
+check "known to macOS" bash -c "pluginkit -m -i $id | grep muunna"
 killall Finder; sleep 3
 open -R "$dir/guide.md"
-check "started by the Finder" wait_for pgrep -x KimiaFinder
+check "started by the Finder" wait_for pgrep -x MuunnaFinder
 sleep 2
 shot finder
 
 echo "--- window"
 open -a $app
-check "window opens" wait_for pgrep -x Kimia
+check "window opens" wait_for pgrep -x Muunna
 sleep 3
 shot window-empty
 open -a $app "$dir/photo.png" "$dir/guide.md" "$dir/rapport.docx"
 sleep 3
 shot window-files
-ps -o rss= -p "$(pgrep -x Kimia)" | awk '{printf "      memory: %d MB\n", $1/1024}'
+ps -o rss= -p "$(pgrep -x Muunna)" | awk '{printf "      memory: %d MB\n", $1/1024}'
 before=$(ls "$dir" | wc -l)
-osascript -e 'tell application "System Events" to tell process "Kimia" to get entire contents of window 1' 2>&1 | tr ',' '\n' | grep -E "button|pop up|static" | head -30
-osascript -e 'tell application "System Events" to tell process "Kimia" to key code 36'
+osascript -e 'tell application "System Events" to tell process "Muunna" to get entire contents of window 1' 2>&1 | tr ',' '\n' | grep -E "button|pop up|static" | head -30
+osascript -e 'tell application "System Events" to tell process "Muunna" to key code 36'
 more() { [ "$(ls "$dir" | wc -l)" -gt "$before" ]; }
 check "the Convert button makes files" wait_for more
 sleep 1
 shot window-done
-osascript -e 'tell application "Kimia" to quit' ; killall Kimia 2>/dev/null
+osascript -e 'tell application "Muunna" to quit' ; killall Muunna 2>/dev/null
 
 echo "--- right-click for real"
 open -R "$dir/guide.md"
@@ -116,9 +116,9 @@ n=$(ls "$dir" | wc -l)
 osascript -e 'tell application "System Events" to key code 36'
 made() { [ "$(ls "$dir" | wc -l)" -gt "$n" ]; }
 check "the Finder menu converts" wait_for made
-log show --last 3m --style compact --predicate 'process == "KimiaFinder"' | grep -v "CoreAnalytics\|cfprefsd" | tail -40 | cut -c1-300
+log show --last 3m --style compact --predicate 'process == "MuunnaFinder"' | grep -v "CoreAnalytics\|cfprefsd" | tail -40 | cut -c1-300
 ls -la "$dir"
-crashes=$(ls ~/Library/Logs/DiagnosticReports 2>/dev/null | grep -i kimia)
+crashes=$(ls ~/Library/Logs/DiagnosticReports 2>/dev/null | grep -i muunna)
 [ -n "$crashes" ] && { echo "$crashes"; for c in $crashes; do head -c 6000 ~/Library/Logs/DiagnosticReports/$c; done; }
 check "no crash report" [ -z "$crashes" ]
 echo "$bad failed"

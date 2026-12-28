@@ -1,22 +1,10 @@
-## 0.3.1
-**Mises à jour automatiques.** Kimia trouve les nouvelles versions sur GitHub et les installe à la fermeture. Rien n'est envoyé sur vous ni sur vos fichiers, et *Mises à jour automatiques* (sur Mac : menu Kimia) permet de les couper.
+## 0.4.0
+**Kimia s'appelle maintenant Muunna**, « convertis ! » en finnois. Sous Windows, l'installateur retire Kimia et reprend vos réglages. Sur Mac, mettez l'ancienne Kimia à la corbeille.
 
-*Automatic updates: Kimia finds new versions on GitHub and installs them when you close it. One switch turns this off.*
+**Mises à jour automatiques.** Muunna trouve les nouvelles versions sur GitHub et les installe à la fermeture. Rien n'est envoyé sur vous ni sur vos fichiers, et *Mises à jour automatiques* (sur Mac : menu Muunna) permet de les couper.
 
-## 0.2.1
-**Plus de terminal à l'installation.** L'ajout de « Convertir » au menu court du clic droit de Windows 11 ouvrait un terminal un instant, juste quand Kimia s'ouvrait. Kimia s'en charge maintenant elle-même.
+*Kimia is now called Muunna, Finnish for “convert!”. On Windows the installer takes Kimia away and keeps your settings; on a Mac, move the old Kimia to the Trash. Muunna finds new versions on GitHub and installs them when you close it; one switch turns this off.*
 
-*No more terminal while installing: Kimia now adds “Convert” to the short right-click menu of Windows 11 by itself.*
-
-## 0.2.0
-**Word et PDF gardent la mise en page, dans les deux sens.**
-- Word vers PDF : mêmes pages, polices, tableaux, en-têtes, colonnes et images, sans avoir besoin de Word.
-- PDF vers Word : chaque ligne revient à sa place, dans un texte que l'on peut modifier. Les tableaux, listes, colonnes, en-têtes et numéros de page sont de vrais éléments Word.
-- Pas encore : les équations et les graphiques des fichiers Word.
-
-*Word and PDF keep the layout both ways: same pages, fonts, tables, headers, columns and pictures, and the text of a converted PDF stays editable. Equations and charts of Word files are not there yet.*
-
-Installez par-dessus la version précédente.
 
 ## Windows 10 et 11
 1. Téléchargez le fichier `.exe` ci-dessous et ouvrez-le.
@@ -24,12 +12,12 @@ Installez par-dessus la version précédente.
 3. Clic droit sur un fichier › **Convertir** › un format. Sous Windows 11, l'entrée est sous **Afficher plus d'options**, ou dans le menu court si la case a été cochée à la fin de l'installation.
 
 ## macOS 11 ou plus récent
-1. Ouvrez le fichier `.dmg` et glissez Kimia dans Applications, puis ouvrez Kimia.
+1. Ouvrez le fichier `.dmg` et glissez Muunna dans Applications, puis ouvrez Muunna.
 2. macOS refuse le premier lancement : **Réglages Système › Confidentialité et sécurité › Ouvrir quand même**.
-3. Clic droit sur un fichier › **Convertir avec Kimia…**. Pour avoir aussi le sous-menu **Convertir**, cliquez dans la fenêtre de Kimia sur « Ajouter “Convertir” au clic droit du Finder… » et activez Kimia.
+3. Clic droit sur un fichier › **Convertir avec Muunna…**. Pour avoir aussi le sous-menu **Convertir**, cliquez dans la fenêtre de Muunna sur « Ajouter “Convertir” au clic droit du Finder… » et activez Muunna.
 
 ---
 
-**Windows**: open the `.exe`, then *More info › Run anyway*. **macOS**: drag Kimia to Applications, open it, then *System Settings › Privacy & Security › Open Anyway*.
+**Windows**: open the `.exe`, then *More info › Run anyway*. **macOS**: drag Muunna to Applications, open it, then *System Settings › Privacy & Security › Open Anyway*.
 
 This early version is not signed, which is why both systems warn at the first start.

@@ -32,7 +32,7 @@ for p in sorted(packages.values(), key=lambda p: (p["name"], p["version"])):
         texts[f.read_text("utf-8", "replace").replace("\r\n", "\n").strip()].add(label)
 
 def without_unused_fonts(text):
-    """typst-assets describes fonts that Kimia does not take: New Computer Modern."""
+    """typst-assets describes fonts that Muunna does not take: New Computer Modern."""
     rule = "=" * 80
     return rule.join(b for b in text.split(rule) if "NewCM" not in b and b.strip())
 
@@ -58,7 +58,7 @@ for p in missing:
 texts[(here / "syntaxes.md").read_text("utf-8").strip()].add("the syntax colours of two-face, for blocks of code")
 
 line = "=" * 78
-out = ["Kimia is made with the libraries below. Thanks to their authors.\n"]
+out = ["Muunna is made with the libraries below. Thanks to their authors.\n"]
 for p in sorted(packages.values(), key=lambda p: p["name"]):
     out.append(f'{p["name"]} {p["version"]} - {p["license"] or "see its licence file"} - {p["repository"] or ""}'.rstrip(" -"))
 out.append("""
@@ -67,7 +67,7 @@ Corporation, distributed under the Microsoft Software License Terms of these pac
 https://www.nuget.org/packages/Microsoft.WindowsAppSDK.Runtime
 https://www.nuget.org/packages/Microsoft.Web.WebView2
 """)
-texts[(root / "crates/kimia-core/fonts/LICENSE.txt").read_text("utf-8").strip()].add("the fonts Libertinus Serif and DejaVu Sans Mono, and in the macOS version Carlito and Caladea")
+texts[(root / "crates/muunna-core/fonts/LICENSE.txt").read_text("utf-8").strip()].add("the fonts Libertinus Serif and DejaVu Sans Mono, and in the macOS version Carlito and Caladea")
 for text, users in sorted(texts.items(), key=lambda x: sorted(x[1])):
     out += [line, "Used by: " + ", ".join(sorted(users)), line, text, ""]
 (root / "THIRD-PARTY-NOTICES.txt").write_text("\n".join(out), "utf-8")

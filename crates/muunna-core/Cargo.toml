@@ -1,0 +1,43 @@
+[package]
+name = "muunna-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+calamine = "0.41.0"
+csv = "1.4.0"
+encoding_rs = "0.8.44"
+flate2 = "1.2.0"
+hayro = "0.10"
+html5ever = "0.40.1"
+image = { version = "0.25.10", default-features = false, features = ["avif", "bmp", "gif", "ico", "jpeg", "png", "pnm", "qoi", "rayon", "tga", "tiff", "webp"] }
+jpeg-encoder = "0.7.1"
+krilla = "0.8.2"
+markup5ever_rcdom = "0.40.1"
+pulldown-cmark = "0.13.6"
+rayon = "1.12.0"
+resvg = "0.51.0"
+roxmltree = "0.21.3"
+rust_xlsxwriter = "0.107.0"
+rustybuzz = "0.20.1"
+serde_json = { version = "1.0.157", features = ["preserve_order"] }
+sevenz-rust2 = "0.30.0"
+tar = "0.4.47"
+thiserror = "2.0.24"
+toml = { version = "1.2.3", features = ["preserve_order"] }
+typst = "0.15"
+typst-kit = { version = "0.15", features = ["scan-fonts"] }
+typst-layout = "0.15"
+typst-pdf = "0.15"
+unicode-bidi = "0.3.18"
+webp = "0.3.1"
+yaml_serde = "0.10.7"
+zip = { version = "9.10.1", default-features = false, features = ["deflate", "deflate64", "bzip2", "lzma"] }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.101", features = ["Win32_Foundation", "Win32_Graphics_Imaging", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant"] }
+
+[dev-dependencies]
+serde_json = "1"

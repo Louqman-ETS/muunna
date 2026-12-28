@@ -1,13 +1,13 @@
-<p align="center"><img src="packaging/icon/kimia.svg" width="120" alt=""></p>
+<p align="center"><img src="packaging/icon/muunna.svg" width="120" alt=""></p>
 
-# Kimia
+# Muunna
 
 A fast, native file converter for macOS and Windows. Right-click a file, choose **Convert**, pick a format:
 the result appears next to the original, which is never modified.
 
 *[Français plus bas](#français)*
 
-- **Offline.** Files never leave the computer. No account, no tracking.
+- **Private.** Files never leave the computer. No account, no tracking.
 - **Native.** AppKit on macOS, WinUI 3 on Windows. No web page in disguise.
 - **Fast.** Written in Rust, uses every core, converts whole batches at once.
 - **Free and open source**, under the [MIT licence](LICENSE).
@@ -39,23 +39,23 @@ Not there yet: equations and charts of Word files, and reading the text of a sca
 - **Windows 10**: *Convert* is in the menu.
 - **Windows 11**: it is under *Show more options*, and in the short menu if you tick the box at the end of the
   installation. Windows then asks for an administrator, because the package is not signed.
-- **macOS**: *Convert with Kimia…* is there at once and opens the window. For the *Convert* submenu, allow the
-  Kimia extension in *System Settings › General › Login Items & Extensions*; the app has a button that opens this page.
+- **macOS**: *Convert with Muunna…* is there at once and opens the window. For the *Convert* submenu, allow the
+  Muunna extension in *System Settings › General › Login Items & Extensions*; the app has a button that opens this page.
 
 ## Updates
 
-Kimia looks on GitHub for a newer version a few times a day at most, downloads it in the background, compares it with
+Muunna looks on GitHub for a newer version a few times a day at most, downloads it in the background, compares it with
 the fingerprint GitHub gives and installs it when it is closed. Nothing about you or your files is sent. *Automatic
-updates* in the window (Windows) or in the Kimia menu (macOS) turns this off: Kimia then never uses the network.
+updates* in the window (Windows) or in the Muunna menu (macOS) turns this off: Muunna then never uses the network.
 
 ## Command line
 
-`cargo build --release -p kimia-cli` makes a separate program, for scripts:
+`cargo build --release -p muunna-cli` makes a separate program, for scripts:
 
 ```
-kimia report.docx --to pdf
-kimia *.png --to webp -o converted/
-kimia formats pdf
+muunna report.docx --to pdf
+muunna *.png --to webp -o converted/
+muunna formats pdf
 ```
 
 ## Build
@@ -66,20 +66,20 @@ Needs [Rust](https://rustup.rs) 1.95 or later.
 |---|---|---|
 | macOS 11+ | `./packaging/macos/build.sh` | Xcode command line tools |
 | Windows 10 2004+ | `./packaging/windows/build.ps1` | Visual Studio Build Tools; Inno Setup 6 for the installer |
-| Linux (command line only) | `cargo build --release -p kimia-cli` | |
+| Linux (command line only) | `cargo build --release -p muunna-cli` | |
 
 ## How it is made
 
 | Crate | Role |
 |---|---|
-| `kimia-core` | the engine: each reader builds one document model, each writer reads it; Word and PDF have a layout engine of their own |
-| `kimia-cli` | the `kimia` command |
-| `kimia-app` | the window, for macOS (AppKit) and Windows (WinUI 3) |
-| `kimia-finder` | the Finder extension |
-| `kimia-shell` | the short menu of Windows 11 |
+| `muunna-core` | the engine: each reader builds one document model, each writer reads it; Word and PDF have a layout engine of their own |
+| `muunna-cli` | the `muunna` command |
+| `muunna-app` | the window, for macOS (AppKit) and Windows (WinUI 3) |
+| `muunna-finder` | the Finder extension |
+| `muunna-shell` | the short menu of Windows 11 |
 
 The libraries used are listed in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt). The fonts in
-`crates/kimia-core/fonts` have [their own licences](crates/kimia-core/fonts/LICENSE.txt). `vendor/` holds two libraries,
+`crates/muunna-core/fonts` have [their own licences](crates/muunna-core/fonts/LICENSE.txt). `vendor/` holds two libraries,
 hayro and hayro-font, each with one small addition named at the top of its `Cargo.toml`.
 
 ---
@@ -89,7 +89,7 @@ hayro and hayro-font, each with one small addition named at the top of its `Carg
 Un convertisseur de fichiers rapide et natif pour macOS et Windows. Clic droit sur un fichier, **Convertir**, on
 choisit le format : le résultat arrive à côté de l'original, qui n'est jamais modifié.
 
-- **Hors ligne.** Les fichiers ne quittent pas l'ordinateur. Ni compte, ni suivi.
+- **Confidentiel.** Les fichiers ne quittent pas l'ordinateur. Ni compte, ni suivi.
 - **Natif.** AppKit sur macOS, WinUI 3 sur Windows.
 - **Rapide.** Écrit en Rust, utilise tous les cœurs, traite des lots entiers.
 - **Libre et gratuit**, sous [licence MIT](LICENSE).
@@ -98,8 +98,8 @@ choisit le format : le résultat arrive à côté de l'original, qui n'est jamai
 > avertissement au premier lancement.
 
 **Le clic droit.** Windows 10 : *Convertir* est dans le menu. Windows 11 : il est sous *Afficher plus d'options*,
-et dans le menu court si la case est cochée à la fin de l'installation. macOS : *Convertir avec Kimia…* est là tout
-de suite ; pour le sous-menu *Convertir*, autoriser l'extension Kimia dans *Réglages
+et dans le menu court si la case est cochée à la fin de l'installation. macOS : *Convertir avec Muunna…* est là tout
+de suite ; pour le sous-menu *Convertir*, autoriser l'extension Muunna dans *Réglages
 Système › Général › Ouverture et extensions* ; l'app a un bouton qui ouvre cette page.
 
 **Word et PDF.** Word vers PDF garde les pages, les polices, les tableaux, les en-têtes et les images, sans avoir Word.
@@ -107,7 +107,7 @@ PDF vers Word remet chaque ligne à sa place, dans un texte modifiable : paragra
 en-têtes avec numéro de page, liens. Ce que Word ne sait pas contenir (dessins, texte tourné) devient une image au
 même endroit. Pas encore : les équations et les graphiques des fichiers Word, et la lecture du texte d'un scan.
 
-**Les mises à jour.** Kimia regarde sur GitHub, quelques fois par jour au plus, s'il existe une version plus récente. Elle
+**Les mises à jour.** Muunna regarde sur GitHub, quelques fois par jour au plus, s'il existe une version plus récente. Elle
 la télécharge, la compare à l'empreinte donnée par GitHub et l'installe à la fermeture. Rien n'est envoyé sur vous ni
-sur vos fichiers. *Mises à jour automatiques*, dans la fenêtre (Windows) ou le menu Kimia (macOS), permet de les couper :
-Kimia n'utilise alors jamais Internet.
+sur vos fichiers. *Mises à jour automatiques*, dans la fenêtre (Windows) ou le menu Muunna (macOS), permet de les couper :
+Muunna n'utilise alors jamais Internet.

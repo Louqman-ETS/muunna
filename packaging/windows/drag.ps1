@@ -1,7 +1,7 @@
 ﻿# Drags the window of a program with a simulated mouse and tells how far it trails behind.
-#   drag.ps1 -Exe path [-Rate 8000] [-Title Kimia]
+#   drag.ps1 -Exe path [-Rate 8000] [-Title Muunna]
 # Meant for a throwaway machine: it takes the mouse for a few seconds.
-param([string]$Exe, [int[]]$Rate = @(125, 1000, 8000), [string]$Title = 'Kimia', [string]$Name = 'app')
+param([string]$Exe, [int[]]$Rate = @(125, 1000, 8000), [string]$Title = 'Muunna', [string]$Name = 'app')
 Add-Type @'
 using System; using System.Collections.Generic; using System.Diagnostics; using System.Runtime.InteropServices; using System.Text; using System.Threading;
 public static class Drag {

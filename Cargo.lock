@@ -1872,92 +1872,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "kimia-app"
-version = "0.3.1"
-dependencies = [
- "block2",
- "dispatch2",
- "kimia-core",
- "objc2",
- "objc2-app-kit",
- "objc2-finder-sync",
- "objc2-foundation",
- "rayon",
- "serde_json",
- "sha2",
- "windows",
- "windows-reactor",
- "windows-reactor-setup",
- "winresource",
-]
-
-[[package]]
-name = "kimia-cli"
-version = "0.3.1"
-dependencies = [
- "kimia-core",
- "rayon",
-]
-
-[[package]]
-name = "kimia-core"
-version = "0.3.1"
-dependencies = [
- "calamine",
- "csv",
- "encoding_rs",
- "flate2",
- "hayro 0.10.0",
- "html5ever",
- "image",
- "jpeg-encoder",
- "krilla",
- "markup5ever_rcdom",
- "pulldown-cmark",
- "rayon",
- "resvg 0.51.0",
- "roxmltree",
- "rust_xlsxwriter",
- "rustybuzz",
- "serde_json",
- "sevenz-rust2",
- "tar",
- "thiserror",
- "toml 1.2.3+spec-1.1.0",
- "typst",
- "typst-kit",
- "typst-layout",
- "typst-pdf",
- "unicode-bidi",
- "webp",
- "windows",
- "yaml_serde",
- "zip",
-]
-
-[[package]]
-name = "kimia-finder"
-version = "0.3.1"
-dependencies = [
- "kimia-app",
- "kimia-core",
- "objc2",
- "objc2-app-kit",
- "objc2-finder-sync",
- "objc2-foundation",
-]
-
-[[package]]
-name = "kimia-shell"
-version = "0.3.1"
-dependencies = [
- "kimia-app",
- "kimia-core",
- "windows",
- "windows-core",
-]
-
-[[package]]
 name = "krilla"
 version = "0.8.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2262,6 +2176,92 @@ name = "mutate_once"
 version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "13d2233c9842d08cfe13f9eac96e207ca6a2ea10b80259ebe8ad0268be27d2af"
+
+[[package]]
+name = "muunna-app"
+version = "0.4.0"
+dependencies = [
+ "block2",
+ "dispatch2",
+ "muunna-core",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-finder-sync",
+ "objc2-foundation",
+ "rayon",
+ "serde_json",
+ "sha2",
+ "windows",
+ "windows-reactor",
+ "windows-reactor-setup",
+ "winresource",
+]
+
+[[package]]
+name = "muunna-cli"
+version = "0.4.0"
+dependencies = [
+ "muunna-core",
+ "rayon",
+]
+
+[[package]]
+name = "muunna-core"
+version = "0.4.0"
+dependencies = [
+ "calamine",
+ "csv",
+ "encoding_rs",
+ "flate2",
+ "hayro 0.10.0",
+ "html5ever",
+ "image",
+ "jpeg-encoder",
+ "krilla",
+ "markup5ever_rcdom",
+ "pulldown-cmark",
+ "rayon",
+ "resvg 0.51.0",
+ "roxmltree",
+ "rust_xlsxwriter",
+ "rustybuzz",
+ "serde_json",
+ "sevenz-rust2",
+ "tar",
+ "thiserror",
+ "toml 1.2.3+spec-1.1.0",
+ "typst",
+ "typst-kit",
+ "typst-layout",
+ "typst-pdf",
+ "unicode-bidi",
+ "webp",
+ "windows",
+ "yaml_serde",
+ "zip",
+]
+
+[[package]]
+name = "muunna-finder"
+version = "0.4.0"
+dependencies = [
+ "muunna-app",
+ "muunna-core",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-finder-sync",
+ "objc2-foundation",
+]
+
+[[package]]
+name = "muunna-shell"
+version = "0.4.0"
+dependencies = [
+ "muunna-app",
+ "muunna-core",
+ "windows",
+ "windows-core",
+]
 
 [[package]]
 name = "new_debug_unreachable"

@@ -1,5 +1,5 @@
 name: Build
-# Only started by hand, by someone who may write here: a pull request runs nothing.
+# Only started by hand, by someone who may write here. Keep it so: no `pull_request` trigger.
 # The actions are named by their exact content, so that nobody can change them behind a version name.
 on:
   workflow_dispatch:
@@ -42,25 +42,29 @@ jobs:
       - run: ./packaging/windows/build.ps1
         shell: pwsh
         timeout-minutes: 28
-      - run: cargo build --release --locked -p kimia-cli
+      - run: cargo build --release --locked -p muunna-cli
       - if: ${{ !inputs.quick }}
-        run: cargo test --release --locked -p kimia-core -p kimia-app
+        run: cargo test --release --locked -p muunna-core -p muunna-app
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: Kimia-Windows
-          path: dist/Kimia-*-windows.exe
+          name: Muunna-Windows
+          path: dist/Muunna-*-windows.exe
+      - run: ./packaging/windows/old-name.ps1
+        shell: powershell
+        timeout-minutes: 5
+        env: { GH_TOKEN: "${{ github.token }}" }
       - run: ./packaging/windows/smoke.ps1
         shell: powershell
         timeout-minutes: 8
       - run: |
-          cargo test --release --locked -p kimia-app --lib -- --ignored follows_github
+          cargo test --release --locked -p muunna-app --lib -- --ignored follows_github
           ./packaging/windows/update.ps1
         shell: powershell
         timeout-minutes: 12
       # Like any user: without a key, so only once the repository is public.
       - if: ${{ !github.event.repository.private }}
-        run: cargo test --release --locked -p kimia-app --lib -- --ignored --nocapture real_repository
-        env: { KIMIA_AS: 0.0.1 }
+        run: cargo test --release --locked -p muunna-app --lib -- --ignored --nocapture real_repository
+        env: { MUUNNA_AS: 0.0.1 }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with: { name: shots-windows, path: dist/shots, retention-days: 5 }
@@ -78,13 +82,13 @@ jobs:
       - run: ./packaging/macos/build.sh
         env:
           TARGETS: ${{ inputs.quick && 'aarch64-apple-darwin' || '' }}
-      - run: cargo build --release --locked --target aarch64-apple-darwin -p kimia-cli
+      - run: cargo build --release --locked --target aarch64-apple-darwin -p muunna-cli
       - if: ${{ !inputs.quick }}
-        run: cargo test --release --locked --target aarch64-apple-darwin -p kimia-core -p kimia-app
+        run: cargo test --release --locked --target aarch64-apple-darwin -p muunna-core -p muunna-app
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: Kimia-Mac
-          path: dist/Kimia-*-macos.dmg
+          name: Muunna-Mac
+          path: dist/Muunna-*-macos.dmg
       - run: ./packaging/macos/smoke.sh
         timeout-minutes: 8
       - run: ./packaging/macos/update.sh
@@ -103,8 +107,8 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with: { persist-credentials: false }
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with: { pattern: "Kimia-*", merge-multiple: true, path: files }
+        with: { pattern: "Muunna-*", merge-multiple: true, path: files }
       - run: |
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-          gh release create "v$version" files/* --target "$GITHUB_SHA" --prerelease --title "Kimia $version" --notes-file packaging/RELEASE.md
+          gh release create "v$version" files/* --target "$GITHUB_SHA" --prerelease --title "Muunna $version" --notes-file packaging/RELEASE.md
         env: { GH_TOKEN: "${{ github.token }}" }

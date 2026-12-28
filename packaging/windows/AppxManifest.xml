@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- "Convert" in the short right-click menu of Windows 11. This package holds no file:
-     it only tells Windows about the library installed beside Kimia.exe. See `short.rs` in the app. -->
+     it only tells Windows about the library installed beside Muunna.exe. See `short.rs` in the app. -->
 <Package
   xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
   xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
@@ -10,9 +10,9 @@
   xmlns:desktop5="http://schemas.microsoft.com/appx/manifest/desktop/windows10/5"
   xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
   IgnorableNamespaces="uap uap10 com desktop4 desktop5 rescap">
-  <Identity Name="Kimia.Menu" Publisher="PUBLISHER" Version="VERSION.0" ProcessorArchitecture="x64" />
+  <Identity Name="Muunna.Menu" Publisher="PUBLISHER" Version="VERSION.0" ProcessorArchitecture="x64" />
   <Properties>
-    <DisplayName>Kimia</DisplayName>
+    <DisplayName>Muunna</DisplayName>
     <PublisherDisplayName>Louqman</PublisherDisplayName>
     <Logo>assets\StoreLogo.png</Logo>
     <uap10:AllowExternalContent>true</uap10:AllowExternalContent>
@@ -29,21 +29,21 @@
     <rescap:Capability Name="unvirtualizedResources" />
   </Capabilities>
   <Applications>
-    <Application Id="Kimia" Executable="Kimia.exe" uap10:TrustLevel="mediumIL" uap10:RuntimeBehavior="win32App">
-      <uap:VisualElements AppListEntry="none" DisplayName="Kimia" Description="Kimia" BackgroundColor="transparent"
+    <Application Id="Muunna" Executable="Muunna.exe" uap10:TrustLevel="mediumIL" uap10:RuntimeBehavior="win32App">
+      <uap:VisualElements AppListEntry="none" DisplayName="Muunna" Description="Muunna" BackgroundColor="transparent"
         Square150x150Logo="assets\Square150x150Logo.png" Square44x44Logo="assets\Square44x44Logo.png" />
       <Extensions>
         <desktop4:Extension Category="windows.fileExplorerContextMenus">
           <desktop4:FileExplorerContextMenus>
             <desktop5:ItemType Type="*">
-              <desktop5:Verb Id="Kimia" Clsid="6b1d7a52-0c5e-4f43-9d0a-3f6c2b8e71a4" />
+              <desktop5:Verb Id="Muunna" Clsid="323af80a-6b66-4b3b-af77-0b44adfa3629" />
             </desktop5:ItemType>
           </desktop4:FileExplorerContextMenus>
         </desktop4:Extension>
         <com:Extension Category="windows.comServer">
           <com:ComServer>
-            <com:SurrogateServer DisplayName="Kimia">
-              <com:Class Id="6b1d7a52-0c5e-4f43-9d0a-3f6c2b8e71a4" Path="kimia_shell.dll" ThreadingModel="STA" />
+            <com:SurrogateServer DisplayName="Muunna">
+              <com:Class Id="323af80a-6b66-4b3b-af77-0b44adfa3629" Path="muunna_shell.dll" ThreadingModel="STA" />
             </com:SurrogateServer>
           </com:ComServer>
         </com:Extension>
