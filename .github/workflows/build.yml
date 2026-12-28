@@ -27,7 +27,10 @@ jobs:
   windows:
     if: github.event_name == 'push' || inputs.windows
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 40
+    env:
+      # Linking with the other setting never ends on this machine.
+      CARGO_PROFILE_RELEASE_LTO: "off"
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install stable --profile minimal && rustup default stable
@@ -36,6 +39,7 @@ jobs:
         with: { cache-on-failure: true }
       - run: ./packaging/windows/build.ps1
         shell: pwsh
+        timeout-minutes: 28
       - run: cargo build --release --locked -p kimia-cli && cargo test --release --locked -p kimia-core -p kimia-app
         shell: bash
       - uses: actions/upload-artifact@v4
@@ -69,3 +73,15 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: shots-macos, path: dist/shots, retention-days: 5 }
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { pattern: "Kimia-*", merge-multiple: true }
+      - run: gh release create "$GITHUB_REF_NAME" Kimia-* --repo "$GITHUB_REPOSITORY" --prerelease --title "Kimia ${GITHUB_REF_NAME#v}" --generate-notes
+        env: { GH_TOKEN: "${{ github.token }}" }
