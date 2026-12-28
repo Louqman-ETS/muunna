@@ -34,10 +34,10 @@ tables and pictures, but not the exact layout. Text inside a scan is not recogni
 ## The right-click menu
 
 - **Windows 10**: *Convert* is in the menu.
-- **Windows 11**: it is under *Show more options*. To have it in the short menu, run `menu.ps1` from the folder of
-  the app; Windows asks for an administrator, because the package is not signed.
-- **macOS**: allow the Kimia extension in *System Settings › General › Login Items & Extensions*. The app has a
-  button that opens this page. *Convert with Kimia…* is also in the *Services* menu.
+- **Windows 11**: it is under *Show more options*, and in the short menu if you tick the box at the end of the
+  installation. Windows then asks for an administrator, because the package is not signed.
+- **macOS**: *Convert with Kimia…* is there at once and opens the window. For the *Convert* submenu, allow the
+  Kimia extension in *System Settings › General › Login Items & Extensions*; the app has a button that opens this page.
 
 ## Command line
 
@@ -86,8 +86,9 @@ choisit le format : le résultat arrive à côté de l'original, qui n'est jamai
 > Version de départ, pas encore signée auprès d'Apple ni de Microsoft : les deux systèmes affichent un
 > avertissement au premier lancement.
 
-**Le clic droit.** Windows 10 : *Convertir* est dans le menu. Windows 11 : il est sous *Afficher plus d'options* ;
-`menu.ps1`, dans le dossier de l'app, l'ajoute au menu court. macOS : autoriser l'extension Kimia dans *Réglages
+**Le clic droit.** Windows 10 : *Convertir* est dans le menu. Windows 11 : il est sous *Afficher plus d'options*,
+et dans le menu court si la case est cochée à la fin de l'installation. macOS : *Convertir avec Kimia…* est là tout
+de suite ; pour le sous-menu *Convertir*, autoriser l'extension Kimia dans *Réglages
 Système › Général › Ouverture et extensions* ; l'app a un bouton qui ouvre cette page.
 
 **PDF vers Word** donne un résultat approximatif : le texte, les titres, les listes, les tableaux et les images sont
