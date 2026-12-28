@@ -1,12 +1,10 @@
 //! Automatic updates, from the releases of the GitHub repository of the app.
 //!
-//! The repository is private: the user gives, once, a key that can only read it. The key stays in the
-//! vault of the system and only ever goes to GitHub. A new version is downloaded in the background,
-//! compared with the fingerprint GitHub gives, and installed when nothing of Kimia is running.
+//! Nothing about the user is sent, and one switch turns it off. A new version is downloaded in the
+//! background, compared with the fingerprint GitHub gives, and installed when nothing of Kimia is running.
 
 mod net;
 mod system;
-mod vault;
 
 use crate::model::config_dir;
 use sha2::{Digest, Sha256};
@@ -25,9 +23,6 @@ pub const VERSION: &str = match option_env!("KIMIA_AS") {
     Some(v) => v,
     None => env!("CARGO_PKG_VERSION"),
 };
-
-/// The page of GitHub that makes a key, already filled in: a year, reading only.
-pub const KEY_PAGE: &str = "https://github.com/settings/personal-access-tokens/new?name=Kimia&description=Updates%20of%20Kimia&target_name=Louqman-ETS&expires_in=366&contents=read";
 
 const HOUR: u64 = 3600;
 /// An installation that fails this many times is left to the user.
@@ -50,23 +45,17 @@ fn current() -> Version {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum State {
-    /// No key was given.
+    /// The user does not want them.
     Off,
     UpToDate,
     /// Downloaded and checked: installed when the app is left.
     Ready(String),
     /// Downloaded, but Kimia may not replace itself where it is.
     ByHand(String, PathBuf),
-    /// GitHub no longer accepts the key.
-    Refused,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Trouble {
-    /// Wrong or expired key.
-    Key,
-    /// The key is right but does not open the repository.
-    Repository,
     Network(String),
     /// The file is not the one GitHub announces.
     Damaged,
@@ -137,10 +126,7 @@ fn tries(dir: &Path) -> u32 {
 
 /// What is known without asking the network.
 pub fn state() -> State {
-    let Some(dir) = folder().filter(|d| d.join("on.txt").exists()) else { return State::Off };
-    if dir.join("refused.txt").exists() {
-        return State::Refused;
-    }
+    let Some(dir) = folder().filter(|d| !d.join("off.txt").exists()) else { return State::Off };
     match ready(&dir) {
         Some(r) if tries(&dir) >= TRIES || !*REPLACEABLE.get_or_init(system::replaceable) => State::ByHand(name(r.version), r.file),
         Some(r) => State::Ready(name(r.version)),
@@ -165,45 +151,31 @@ pub fn wanted() -> bool {
 
 /// Looks for a new version and downloads it. Without `force`, only a few times a day.
 pub fn check(force: bool) -> std::result::Result<State, Trouble> {
-    let (Some(dir), Some(key)) = (folder().filter(|d| d.join("on.txt").exists()), vault::load()) else { return Ok(State::Off) };
+    let Some(dir) = folder().filter(|d| !d.join("off.txt").exists()) else { return Ok(State::Off) };
     if !force && !due(&dir) {
         return Ok(state());
     }
     // Another Kimia is already on it.
     let Some(_lock) = alone("update.lock") else { return Ok(state()) };
-    let r = look(&key, &dir);
+    fs::create_dir_all(&dir)?;
+    let r = look(&dir);
     let wait = if r.is_ok() { 6 * HOUR } else { HOUR };
     let _ = fs::write(dir.join("next.txt"), (now() + wait).to_string());
-    match r {
-        Err(Trouble::Key | Trouble::Repository) => fs::write(dir.join("refused.txt"), "")?,
-        Ok(()) => drop(fs::remove_file(dir.join("refused.txt"))),
-        _ => {}
-    }
     r.map(|()| state())
 }
 
-/// Turns the updates on with a key, after trying it.
-pub fn connect(key: &str) -> std::result::Result<State, Trouble> {
-    let key = key.trim();
-    // Also keeps anything but a key out of the request.
-    if !(20..=255).contains(&key.len()) || !key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
-        return Err(Trouble::Key);
-    }
-    let dir = folder().ok_or(Trouble::Install("no folder".into()))?;
-    fs::create_dir_all(&dir)?;
-    releases(key, &dir)?;
-    vault::save(key).map_err(Trouble::Install)?;
-    fs::write(dir.join("on.txt"), "")?;
-    let _ = fs::remove_file(dir.join("refused.txt"));
-    // The key works: what follows may fail without turning the updates off.
-    Ok(check(true).unwrap_or_else(|_| state()))
-}
-
-pub fn disconnect() {
-    vault::forget();
+/// The switch of the user. Turned off, Kimia never uses the network.
+pub fn turn(on: bool) -> State {
     if let Some(d) = folder() {
-        let _ = fs::remove_dir_all(d);
+        let _ = fs::create_dir_all(&d);
+        if on {
+            let _ = fs::remove_file(d.join("off.txt"));
+        } else {
+            clean(&d);
+            let _ = fs::write(d.join("off.txt"), "");
+        }
     }
+    state()
 }
 
 /// What GitHub offers for this system.
@@ -215,12 +187,10 @@ struct Offer {
     sha256: String,
 }
 
-fn releases(key: &str, dir: &Path) -> Result<Vec<u8>> {
+fn releases(dir: &Path) -> Result<Vec<u8>> {
     let to = dir.join("releases.json");
-    match net::fetch(&format!("{API}/releases?per_page=20"), Some(key), "application/vnd.github+json", &to)? {
+    match net::fetch(&format!("{API}/releases?per_page=20"), "application/vnd.github+json", &to)? {
         200 => {}
-        401 => return Err(Trouble::Key),
-        403 | 404 => return Err(Trouble::Repository),
         n => return Err(Trouble::Network(format!("GitHub: {n}"))),
     }
     let r = fs::read(&to)?;
@@ -240,8 +210,8 @@ fn best(json: &[u8]) -> Result<Option<Offer>> {
     Ok(offers.max_by_key(|o| o.version))
 }
 
-fn look(key: &str, dir: &Path) -> Result<()> {
-    let offer = best(&releases(key, dir)?)?.filter(|o| o.version > current());
+fn look(dir: &Path) -> Result<()> {
+    let offer = best(&releases(dir)?)?.filter(|o| o.version > current());
     let Some(o) = offer else {
         // Nothing newer: what was installed can go.
         clean(dir);
@@ -252,7 +222,7 @@ fn look(key: &str, dir: &Path) -> Result<()> {
     }
     clean(dir);
     let part = dir.join("new.part");
-    match net::fetch(&o.url, Some(key), "application/octet-stream", &part)? {
+    match net::fetch(&o.url, "application/octet-stream", &part)? {
         200 => {}
         n => return Err(Trouble::Network(format!("GitHub: {n}"))),
     }
@@ -270,7 +240,7 @@ fn look(key: &str, dir: &Path) -> Result<()> {
 fn clean(dir: &Path) {
     for e in fs::read_dir(dir).into_iter().flatten().flatten() {
         let p = e.path();
-        let settings = ["on.txt", "next.txt", "refused.txt"].iter().any(|n| p.ends_with(n));
+        let settings = ["off.txt", "next.txt"].iter().any(|n| p.ends_with(n));
         if !settings {
             let _ = if p.is_dir() { fs::remove_dir_all(p) } else { fs::remove_file(p) };
         }
@@ -371,34 +341,24 @@ mod tests {
         assert!(best(b"<html>").is_err());
     }
 
-    #[test]
-    fn refuses_what_is_not_a_key() {
-        for bad in ["", "abc", "github_pat_\r\nHost: evil.example", "github_pat_with a space inside"] {
-            assert_eq!(connect(bad), Err(Trouble::Key));
-        }
-    }
-
     /// `packaging/update-server.py` must be running, see `packaging/windows/update.ps1`.
     #[test]
     #[ignore]
     fn downloads_from_the_trial_server() {
-        let dir = std::env::temp_dir().join(format!("kimia-update-{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
-        assert_eq!(look("github_pat_00000000000000000000", &dir), Err(Trouble::Key));
-        assert_eq!(look("github_pat_11111111111111111111", &dir), Ok(()));
-        let r = ready(&dir).unwrap();
-        assert_eq!(fingerprint(&r.file).unwrap(), r.sha256);
-        fs::remove_dir_all(dir).unwrap();
+        download("trial");
     }
 
-    /// With a key for the real repository in KIMIA_KEY, built with KIMIA_AS=0.0.1.
+    /// Asks the real repository, once it is public. Built with KIMIA_AS=0.0.1.
     #[test]
     #[ignore]
-    fn downloads_from_the_private_repository() {
-        let dir = std::env::temp_dir().join(format!("kimia-github-{}", std::process::id()));
+    fn downloads_from_the_real_repository() {
+        download("real");
+    }
+
+    fn download(name: &str) {
+        let dir = std::env::temp_dir().join(format!("kimia-{name}-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
-        assert!(matches!(look("github_pat_00000000000000000000", &dir), Err(Trouble::Key)));
-        assert_eq!(look(&std::env::var("KIMIA_KEY").unwrap(), &dir), Ok(()));
+        assert_eq!(look(&dir), Ok(()));
         let r = ready(&dir).unwrap();
         println!("version {:?}, {} bytes", r.version, fs::metadata(&r.file).unwrap().len());
         assert_eq!(fingerprint(&r.file).unwrap(), r.sha256);

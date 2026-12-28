@@ -35,7 +35,7 @@ struct Views {
     act: Retained<NSButton>,
     add: Retained<NSButton>,
     clear: Retained<NSButton>,
-    /// Only shown when a version is waiting or the key has to be renewed: one for each of the two views.
+    /// Only shown when a version is waiting: one for each of the two views.
     news: [Retained<NSButton>; 2],
 }
 
@@ -103,7 +103,6 @@ define_class!(
                 State::ByHand(_, file) => {
                     NSWorkspace::sharedWorkspace().openURL(&NSURL::fileURLWithPath(&ns(&file.to_string_lossy())));
                 }
-                State::Refused => self.update_dialog(None),
                 _ => {}
             }
         }
@@ -319,43 +318,26 @@ impl Window {
         let state = update::state();
         let a = NSAlert::new(mtm);
         a.setMessageText(&ns(text::updates()));
-        let mut lines = vec![trouble.map_or_else(|| text::update_state(&state), |t| text::update_trouble(&t))];
-        if !matches!(state, State::Off | State::Refused) {
-            a.setInformativeText(&ns(&lines.join("\n\n")));
-            a.addButtonWithTitle(&ns(text::back()));
-            a.addButtonWithTitle(&ns(text::check_now()));
-            a.addButtonWithTitle(&ns(text::turn_off()));
-            match a.runModal() {
-                r if r == NSAlertSecondButtonReturn => self.ask_updates(|| update::check(true), true),
-                r if r == NSAlertThirdButtonReturn => update::disconnect(),
-                _ => {}
+        let line = trouble.map_or_else(|| text::update_state(&state), |t| text::update_trouble(&t));
+        a.setInformativeText(&ns(&format!("{line}\n\n{}", text::updates_what())));
+        a.addButtonWithTitle(&ns(text::back()));
+        if state == State::Off {
+            a.addButtonWithTitle(&ns(text::turn_on()));
+            if a.runModal() == NSAlertSecondButtonReturn {
+                update::turn(true);
+                self.ask_updates(|| update::check(true), true);
             }
-            return self.refresh();
+            return;
         }
-        lines.extend([text::updates_why(), text::updates_step1(), text::updates_step2()].map(String::from));
-        a.setInformativeText(&ns(&lines.join("\n\n")));
-        a.addButtonWithTitle(&ns(text::turn_on()));
-        a.addButtonWithTitle(&ns(text::make_key()));
-        a.addButtonWithTitle(&ns(text::cancel())).setKeyEquivalent(&ns("\u{1b}"));
-        let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(300.0, 24.0));
-        let field = NSSecureTextField::initWithFrame(NSSecureTextField::alloc(mtm), frame);
-        field.setPlaceholderString(Some(&ns("github_pat_…")));
-        a.setAccessoryView(Some(&field));
-        a.window().setInitialFirstResponder(Some(&field));
-        loop {
-            match a.runModal() {
-                // The page opens in the browser while the dialog waits for the key.
-                r if r == NSAlertSecondButtonReturn => {
-                    if let Some(u) = NSURL::URLWithString(&ns(update::KEY_PAGE)) {
-                        NSWorkspace::sharedWorkspace().openURL(&u);
-                    }
-                }
-                r if r == NSAlertFirstButtonReturn => {
-                    let key = field.stringValue().to_string();
-                    return self.ask_updates(move || update::connect(&key), true);
-                }
-                _ => return,
+        a.addButtonWithTitle(&ns(text::check_now()));
+        a.addButtonWithTitle(&ns(text::turn_off()));
+        match a.runModal() {
+            r if r == NSAlertSecondButtonReturn => self.ask_updates(|| update::check(true), true),
+            r if r == NSAlertThirdButtonReturn => {
+                update::turn(false);
+                self.refresh();
             }
+            _ => {}
         }
     }
 
@@ -556,7 +538,6 @@ impl Window {
         let act = match &state {
             State::Ready(_) => Some(text::restart()),
             State::ByHand(..) => Some(text::open_file()),
-            State::Refused => Some(text::make_key()),
             State::Off | State::UpToDate => None,
         };
         for b in &v.news {

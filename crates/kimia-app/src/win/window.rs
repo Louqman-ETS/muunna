@@ -5,7 +5,6 @@ use kimia_app::model::{Event, Model, Status};
 use kimia_app::update::{self, State, Trouble};
 use kimia_app::{inbox, text};
 use std::path::PathBuf;
-use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
@@ -29,10 +28,7 @@ enum Msg {
     RightClick(bool),
     Mail(bool),
     Updates(bool),
-    MakeKey,
-    Key(String),
-    Connect,
-    Disconnect,
+    Turn(bool),
     Check,
     Update(Result<State, Trouble>),
     Restart,
@@ -50,7 +46,6 @@ struct Main {
     /// The page of the updates is shown, and GitHub is being asked.
     updates: bool,
     asking: bool,
-    key: String,
 }
 
 /// The user asked to restart into the new version.
@@ -121,7 +116,6 @@ impl Component for Main {
             trouble: None,
             updates: false,
             asking: false,
-            key: String::new(),
         };
         if m.update != State::Off {
             context.spawn_background(|_| Msg::Update(update::check(false)));
@@ -179,21 +173,15 @@ impl Component for Main {
             }
             Msg::Updates(on) => {
                 self.updates = on;
-                self.key.clear();
                 self.trouble = None;
             }
-            Msg::MakeKey => dialogs::launch(update::KEY_PAGE.as_ref()),
-            Msg::Key(k) => self.key = k,
-            Msg::Connect => {
-                let key = std::mem::take(&mut self.key);
-                self.asking = true;
+            Msg::Turn(on) => {
+                self.update = update::turn(on);
                 self.trouble = None;
-                context.spawn_background(move |_| Msg::Update(update::connect(&key)));
-            }
-            Msg::Disconnect => {
-                update::disconnect();
-                self.update = State::Off;
-                self.trouble = None;
+                if on {
+                    self.asking = true;
+                    context.spawn_background(|_| Msg::Update(update::check(true)));
+                }
             }
             Msg::Check => {
                 self.asking = true;
@@ -261,13 +249,12 @@ impl Component for Main {
 }
 
 impl Main {
-    /// A line at the top once a version is waiting, or when the key has to be renewed.
+    /// A line at the top once a version is waiting.
     fn news(&self, context: &mut ViewContext<Self>) -> Option<View> {
         let (act, label) = match &self.update {
             State::Off | State::UpToDate => return None,
             State::Ready(_) => (Msg::Restart, text::restart()),
             State::ByHand(_, file) => (Msg::OpenFile(file.clone()), text::open_file()),
-            State::Refused => (Msg::Updates(true), text::make_key()),
         };
         let line = Grid::new().columns([GridLength::STAR, GridLength::Auto]).column_spacing(12.0).children((
             TextBlock::new().text(text::update_state(&self.update)).text_wrapping(TextWrapping::Wrap).vertical_alignment(VerticalAlignment::Center),
@@ -289,31 +276,20 @@ impl Main {
         let say = |s: &str| TextBlock::new().text(s).text_wrapping(TextWrapping::Wrap);
         let mut v: Vec<View> = vec![say(text::updates()).font_size(20.0).font_weight(FontWeight::SEMI_BOLD).into()];
         v.push(say(&text::update_state(&self.update)).opacity(0.7).into());
-        let left = HorizontalAlignment::Left;
-        if matches!(self.update, State::Off | State::Refused) {
-            v.push(say(text::updates_why()).into());
-            v.push(say(text::updates_step1()).into());
-            v.push(Button::new().horizontal_alignment(left).on_click(context.message(Msg::MakeKey)).content(text::make_key()).into());
-            v.push(say(text::updates_step2()).into());
-            let field = PasswordBox::new()
-                .placeholder_text("github_pat_…")
-                .is_enabled(!self.asking)
-                .password(self.key.as_str())
-                .on_password_changed(context.callback(|k: Rc<str>| Msg::Key(k.to_string())));
-            v.push(field.into());
-            let on = Button::new()
-                .style(ButtonStyle::Accent)
-                .is_enabled(!self.asking && !self.key.trim().is_empty())
-                .on_click(context.message(Msg::Connect))
-                .content(if self.asking { text::checking() } else { text::turn_on() });
-            v.push(on.horizontal_alignment(left).into());
-        } else {
+        v.push(say(text::updates_what()).into());
+        let switch = ToggleSwitch::new()
+            .is_enabled(!self.asking)
+            .is_on(self.update != State::Off)
+            .on_content(text::turned_on())
+            .off_content(text::turned_off())
+            .on_toggled(context.callback(Msg::Turn));
+        v.push(switch.into());
+        if self.update != State::Off {
             let check = Button::new()
                 .is_enabled(!self.asking)
                 .on_click(context.message(Msg::Check))
                 .content(if self.asking { text::checking() } else { text::check_now() });
-            let off = Button::new().is_enabled(!self.asking).on_click(context.message(Msg::Disconnect)).content(text::turn_off());
-            let mut row: Vec<View> = vec![check.into(), off.into()];
+            let mut row: Vec<View> = vec![check.into()];
             if matches!(self.update, State::Ready(_)) {
                 row.insert(0, Button::new().style(ButtonStyle::Accent).on_click(context.message(Msg::Restart)).content(text::restart()).into());
             }

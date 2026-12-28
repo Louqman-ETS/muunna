@@ -44,10 +44,9 @@ Not there yet: equations and charts of Word files, and reading the text of a sca
 
 ## Updates
 
-Kimia can update itself: *Automatic updates* in the window (Windows) or in the Kimia menu (macOS). While the
-repository is private it asks, once, for a GitHub key that can only read this repository; the key stays in the vault
-of the system. New versions are downloaded in the background, compared with the fingerprint GitHub gives, and
-installed when Kimia is closed. Nothing else is ever sent. Turned off, Kimia never uses the network.
+Kimia looks on GitHub for a newer version a few times a day at most, downloads it in the background, compares it with
+the fingerprint GitHub gives and installs it when it is closed. Nothing about you or your files is sent. *Automatic
+updates* in the window (Windows) or in the Kimia menu (macOS) turns this off: Kimia then never uses the network.
 
 ## Command line
 
@@ -79,7 +78,8 @@ Needs [Rust](https://rustup.rs) 1.95 or later.
 | `kimia-finder` | the Finder extension |
 | `kimia-shell` | the short menu of Windows 11 |
 
-The libraries used are listed in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt). `vendor/` holds two of them,
+The libraries used are listed in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt). The fonts in
+`crates/kimia-core/fonts` have [their own licences](crates/kimia-core/fonts/LICENSE.txt). `vendor/` holds two libraries,
 hayro and hayro-font, each with one small addition named at the top of its `Cargo.toml`.
 
 ---
@@ -107,7 +107,7 @@ PDF vers Word remet chaque ligne à sa place, dans un texte modifiable : paragra
 en-têtes avec numéro de page, liens. Ce que Word ne sait pas contenir (dessins, texte tourné) devient une image au
 même endroit. Pas encore : les équations et les graphiques des fichiers Word, et la lecture du texte d'un scan.
 
-**Les mises à jour.** Kimia peut se mettre à jour seule : *Mises à jour automatiques*, dans la fenêtre (Windows) ou le
-menu Kimia (macOS). Tant que le dépôt est privé, elle demande une seule fois une clé GitHub qui ne peut que lire ce
-dépôt et qui reste dans le coffre du système. La nouvelle version est téléchargée en arrière-plan, comparée à
-l'empreinte donnée par GitHub, puis installée à la fermeture.
+**Les mises à jour.** Kimia regarde sur GitHub, quelques fois par jour au plus, s'il existe une version plus récente. Elle
+la télécharge, la compare à l'empreinte donnée par GitHub et l'installe à la fermeture. Rien n'est envoyé sur vous ni
+sur vos fichiers. *Mises à jour automatiques*, dans la fenêtre (Windows) ou le menu Kimia (macOS), permet de les couper :
+Kimia n'utilise alors jamais Internet.

@@ -17,6 +17,20 @@ use typst::{Library, LibraryExt, World};
 use typst_kit::fonts::FontStore;
 use typst_layout::PagedDocument;
 
+/// Font files built into the program, from `fonts/`.
+macro_rules! shipped {
+    ($($name:literal)*) => { [$(&include_bytes!(concat!("../../fonts/", $name))[..]),*] };
+}
+
+fn ship(s: &mut FontStore, files: &[&'static [u8]]) {
+    for data in files {
+        for font in Font::iter(Bytes::new(*data)) {
+            let info = font.info().clone();
+            s.push((font, info));
+        }
+    }
+}
+
 /// The fonts of the system plus the ones shipped with the app, scanned once per process.
 pub(crate) fn fonts() -> &'static FontStore {
     static FONTS: OnceLock<FontStore> = OnceLock::new();
@@ -25,7 +39,8 @@ pub(crate) fn fonts() -> &'static FontStore {
         // The variable font of the Windows 11 interface answers to the same name as Segoe UI, but the
         // weights made from it have no name in a PDF: other programs could not tell what is bold.
         s.extend(typst_kit::fonts::system().filter(|(p, _)| !p.path.file_name().is_some_and(|n| n.eq_ignore_ascii_case("seguivar.ttf"))));
-        s.extend(typst_kit::fonts::embedded());
+        // A computer without any usual font still gets letters.
+        ship(&mut s, &shipped!["LibertinusSerif-Regular.otf" "LibertinusSerif-Bold.otf" "LibertinusSerif-Italic.otf" "LibertinusSerif-BoldItalic.otf" "DejaVuSansMono.ttf" "DejaVuSansMono-Bold.ttf"]);
         #[cfg(target_os = "macos")]
         mac_fonts(&mut s);
         s
@@ -41,16 +56,7 @@ fn mac_fonts(s: &mut FontStore) {
     if let Some(dir) = word {
         s.extend(typst_kit::fonts::scan(&dir));
     }
-    macro_rules! shipped {
-        ($($name:literal)*) => { [$(&include_bytes!(concat!("../../fonts/", $name, ".ttf"))[..]),*] };
-    }
-    let files = shipped!["Carlito-Regular" "Carlito-Bold" "Carlito-Italic" "Carlito-BoldItalic" "Caladea-Regular" "Caladea-Bold" "Caladea-Italic" "Caladea-BoldItalic"];
-    for data in files {
-        for font in Font::iter(Bytes::new(data)) {
-            let info = font.info().clone();
-            s.push((font, info));
-        }
-    }
+    ship(s, &shipped!["Carlito-Regular.ttf" "Carlito-Bold.ttf" "Carlito-Italic.ttf" "Carlito-BoldItalic.ttf" "Caladea-Regular.ttf" "Caladea-Bold.ttf" "Caladea-Italic.ttf" "Caladea-BoldItalic.ttf"]);
 }
 
 /// Loads the fonts ahead of the first conversion.

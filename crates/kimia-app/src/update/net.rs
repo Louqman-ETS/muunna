@@ -1,13 +1,14 @@
 //! Downloads with the tools of the system, which know its certificates and its proxy.
 //!
-//! GitHub answers a download with the address of another server. That server never gets the key:
-//! redirections are followed here, one by one.
+//! GitHub answers a download with the address of another server: redirections are followed here, one by
+//! one, and never to an address without encryption.
 
 use super::{API, Trouble};
 use std::path::Path;
 
 struct Address<'a> {
     secure: bool,
+    #[cfg_attr(not(windows), allow(dead_code))]
     host: &'a str,
     #[cfg_attr(not(windows), allow(dead_code))]
     port: u16,
@@ -34,14 +35,12 @@ fn split(url: &str) -> Option<Address<'_>> {
 }
 
 /// Writes what is at `url` into a file and returns the answer of the server.
-pub fn fetch(url: &str, key: Option<&str>, accept: &str, to: &Path) -> Result<u16, Trouble> {
+pub fn fetch(url: &str, accept: &str, to: &Path) -> Result<u16, Trouble> {
     let home = split(API).expect("a right address");
     let mut url = url.to_string();
     for _ in 0..5 {
         let a = split(&url).filter(|a| a.secure || !home.secure).ok_or(Trouble::Network("address".into()))?;
-        let key = key.filter(|_| a.host == home.host && a.port == home.port && a.secure == home.secure);
-        let mut headers = vec![format!("Accept: {accept}"), "X-GitHub-Api-Version: 2022-11-28".into()];
-        headers.extend(key.map(|k| format!("Authorization: Bearer {k}")));
+        let headers = [format!("Accept: {accept}"), "X-GitHub-Api-Version: 2022-11-28".into()];
         let (status, location) = os::get(&url, &a, &headers, to).map_err(Trouble::Network)?;
         match location.filter(|_| matches!(status, 301 | 302 | 303 | 307 | 308)) {
             Some(l) => url = l,
@@ -135,7 +134,7 @@ mod os {
             .stderr(Stdio::piped())
             .spawn()
             .map_err(|e| e.to_string())?;
-        // Given as input, so that the key never shows in the list of processes.
+        // Given as input: an address signed by GitHub never shows in the list of processes.
         let quote = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"");
         let mut lines = format!("url = \"{}\"\n", quote(url));
         for h in headers {
@@ -172,10 +171,10 @@ mod tests {
     #[ignore]
     fn follows_github_to_its_file_server() {
         let to = std::env::temp_dir().join(format!("kimia-net-{}", std::process::id()));
-        let r = fetch("https://github.com/cli/cli/releases/download/v2.60.0/gh_2.60.0_checksums.txt", None, "*/*", &to);
+        let r = fetch("https://github.com/cli/cli/releases/download/v2.60.0/gh_2.60.0_checksums.txt", "*/*", &to);
         assert_eq!(r, Ok(200));
         assert!(std::fs::read_to_string(&to).unwrap().contains("gh_2.60.0_windows_amd64.zip"));
-        assert_eq!(fetch("https://api.github.com/user", Some("github_pat_00000000000000000000"), "*/*", &to), Ok(401));
+        assert_eq!(fetch("https://api.github.com/repos/cli/cli/releases?per_page=1", "application/vnd.github+json", &to), Ok(200));
         let _ = std::fs::remove_file(to);
     }
 }

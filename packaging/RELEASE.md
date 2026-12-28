@@ -1,7 +1,7 @@
-## 0.3.0
-**Mises à jour automatiques.** Dans la fenêtre de Kimia, cliquez sur *Mises à jour automatiques* (sur Mac : menu Kimia) et donnez une clé GitHub qui peut seulement lire ce dépôt. Une seule fois : ensuite Kimia télécharge les nouvelles versions et les installe à la fermeture.
+## 0.3.1
+**Mises à jour automatiques.** Kimia trouve les nouvelles versions sur GitHub et les installe à la fermeture. Rien n'est envoyé sur vous ni sur vos fichiers, et *Mises à jour automatiques* (sur Mac : menu Kimia) permet de les couper.
 
-*Automatic updates: give Kimia once a GitHub key that can only read this repository, and new versions install themselves when you close it.*
+*Automatic updates: Kimia finds new versions on GitHub and installs them when you close it. One switch turns this off.*
 
 ## 0.2.1
 **Plus de terminal à l'installation.** L'ajout de « Convertir » au menu court du clic droit de Windows 11 ouvrait un terminal un instant, juste quand Kimia s'ouvrait. Kimia s'en charge maintenant elle-même.

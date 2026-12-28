@@ -31,6 +31,32 @@ for p in sorted(packages.values(), key=lambda p: (p["name"], p["version"])):
     for f in files:
         texts[f.read_text("utf-8", "replace").replace("\r\n", "\n").strip()].add(label)
 
+def without_unused_fonts(text):
+    """typst-assets describes fonts that Kimia does not take: New Computer Modern."""
+    rule = "=" * 80
+    return rule.join(b for b in text.split(rule) if "NewCM" not in b and b.strip())
+
+
+for t in [t for t, u in texts.items() if any(x.startswith("typst-assets") for x in u) and "NewCM" in t]:
+    texts[without_unused_fonts(t)] |= texts.pop(t)
+
+# Libraries published without the text of their licence.
+ours = {"alloc-stdlib": "alloc-stdlib.txt", "block2": "objc2.txt", "dispatch2": "objc2.txt"}
+here = root / "packaging/licences"
+apache = next(t for t in texts if t.startswith("Apache License") and "END OF TERMS" in t)
+left = []
+for p in missing:
+    label = f'{p["name"]} {p["version"]}'
+    known = ours.get(p["name"]) or ("objc2.txt" if p["name"].startswith("objc2") else None)
+    if known:
+        texts[(here / known).read_text("utf-8").strip()].add(label)
+    elif "Apache-2.0" in p["license"]:
+        people = ", ".join(re.sub(r" *<.*?>", "", a) for a in p["authors"])
+        texts[apache].add(label + (f" (by {people})" if people else ""))
+    elif "CC0-1.0" not in p["license"]:
+        left.append(p)
+texts[(here / "syntaxes.md").read_text("utf-8").strip()].add("the syntax colours of two-face, for blocks of code")
+
 line = "=" * 78
 out = ["Kimia is made with the libraries below. Thanks to their authors.\n"]
 for p in sorted(packages.values(), key=lambda p: p["name"]):
@@ -41,7 +67,7 @@ Corporation, distributed under the Microsoft Software License Terms of these pac
 https://www.nuget.org/packages/Microsoft.WindowsAppSDK.Runtime
 https://www.nuget.org/packages/Microsoft.Web.WebView2
 """)
-texts[(root / "crates/kimia-core/fonts/LICENSE.txt").read_text("utf-8").strip()].add("the fonts Carlito and Caladea (macOS version)")
+texts[(root / "crates/kimia-core/fonts/LICENSE.txt").read_text("utf-8").strip()].add("the fonts Libertinus Serif and DejaVu Sans Mono, and in the macOS version Carlito and Caladea")
 for text, users in sorted(texts.items(), key=lambda x: sorted(x[1])):
     out += [line, "Used by: " + ", ".join(sorted(users)), line, text, ""]
 (root / "THIRD-PARTY-NOTICES.txt").write_text("\n".join(out), "utf-8")
@@ -49,4 +75,4 @@ kinds = collections.Counter(p["license"] for p in packages.values())
 print(len(packages), "libraries;", len(texts), "texts")
 for k, n in kinds.most_common():
     print(n, k)
-print("without a licence file:", ", ".join(f'{p["name"]} ({p["license"]})' for p in missing))
+print("without a licence file:", ", ".join(f'{p["name"]} ({p["license"]})' for p in left))

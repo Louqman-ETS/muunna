@@ -1,5 +1,6 @@
 name: Build
-# Started by hand: the machines cost minutes, macOS ones most of all.
+# Only started by hand, by someone who may write here: a pull request runs nothing.
+# The actions are named by their exact content, so that nobody can change them behind a version name.
 on:
   workflow_dispatch:
     inputs:
@@ -32,10 +33,11 @@ jobs:
       # Linking with the other setting never ends on this machine.
       CARGO_PROFILE_RELEASE_LTO: "off"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
       - run: rustup toolchain install stable --profile minimal && rustup default stable
         shell: bash
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with: { cache-on-failure: true }
       - run: ./packaging/windows/build.ps1
         shell: pwsh
@@ -43,7 +45,7 @@ jobs:
       - run: cargo build --release --locked -p kimia-cli
       - if: ${{ !inputs.quick }}
         run: cargo test --release --locked -p kimia-core -p kimia-app
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: Kimia-Windows
           path: dist/Kimia-*-windows.exe
@@ -52,15 +54,14 @@ jobs:
         timeout-minutes: 8
       - run: |
           cargo test --release --locked -p kimia-app --lib -- --ignored follows_github
-          $env:KIMIA_AS = '0.0.1'
-          cargo test --release --locked -p kimia-app --lib -- --ignored --nocapture private_repository
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $env:KIMIA_KEY = $null
           ./packaging/windows/update.ps1
         shell: powershell
-        env: { KIMIA_KEY: "${{ github.token }}" }
         timeout-minutes: 12
-      - uses: actions/upload-artifact@v4
+      # Like any user: without a key, so only once the repository is public.
+      - if: ${{ !github.event.repository.private }}
+        run: cargo test --release --locked -p kimia-app --lib -- --ignored --nocapture real_repository
+        env: { KIMIA_AS: 0.0.1 }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with: { name: shots-windows, path: dist/shots, retention-days: 5 }
 
@@ -69,9 +70,10 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
       - run: rustup toolchain install stable --profile minimal && rustup default stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with: { cache-on-failure: true }
       - run: ./packaging/macos/build.sh
         env:
@@ -79,19 +81,15 @@ jobs:
       - run: cargo build --release --locked --target aarch64-apple-darwin -p kimia-cli
       - if: ${{ !inputs.quick }}
         run: cargo test --release --locked --target aarch64-apple-darwin -p kimia-core -p kimia-app
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: Kimia-Mac
           path: dist/Kimia-*-macos.dmg
       - run: ./packaging/macos/smoke.sh
         timeout-minutes: 8
-      - run: |
-          KIMIA_AS=0.0.1 cargo test --release --locked --target aarch64-apple-darwin -p kimia-app --lib -- --ignored --nocapture private_repository
-          unset KIMIA_KEY
-          ./packaging/macos/update.sh
-        env: { KIMIA_KEY: "${{ github.token }}" }
+      - run: ./packaging/macos/update.sh
         timeout-minutes: 10
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with: { name: shots-macos, path: dist/shots, retention-days: 5 }
 
@@ -102,8 +100,9 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with: { pattern: "Kimia-*", merge-multiple: true, path: files }
       - run: |
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)

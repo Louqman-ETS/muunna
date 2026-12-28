@@ -16,7 +16,6 @@ shot() {
     echo "SHOT $1 $(base64 -i /tmp/shot.jpg | tr -d '\n')"
   fi
 }
-key=github_pat_11111111111111111111
 target=$(uname -m | sed s/arm64/aarch64/)-apple-darwin
 dmg=$(ls "$PWD"/dist/Kimia-*-macos.dmg)
 app=/Applications/Kimia.app
@@ -33,35 +32,24 @@ plutil -replace CFBundleShortVersionString -string 0.0.1 /tmp/old.app/Contents/I
 codesign --force --sign - /tmp/old.app
 
 server=
-serve() { [ -n "$server" ] && kill "$server"; python3 packaging/update-server.py 8127 $key "$dmg" "$@" > dist/server.txt & server=$!; sleep 2; }
+serve() { [ -n "$server" ] && kill "$server"; python3 packaging/update-server.py 8127 "$dmg" "$@" > dist/server.txt & server=$!; sleep 2; }
 old() { killall Kimia 2>/dev/null; sleep 1; rm -rf $app; ditto /tmp/old.app $app; }
 now() { plutil -extract CFBundleShortVersionString raw $app/Contents/Info.plist 2>/dev/null; }
 is_new() { [ "$(now)" = "$version" ]; }
 running() { pgrep -x Kimia >/dev/null; }
 gone() { ! running; }
-again() { rm -f "$folder"/{next,refused}.txt; }
+again() { rm -f "$folder"/{next,off}.txt; }
 ui() { osascript -e "tell application \"System Events\" to tell process \"Kimia\" to $1" 2>&1; }
 
-old; serve
-echo "--- the user gives the key"
-open -a $app; sleep 3
-give() {
-  ui 'click menu item 2 of menu 1 of menu bar item 2 of menu bar 1' > /dev/null; sleep 1.5
-  printf %s "$1" | pbcopy
-  ui 'keystroke "v" using command down'; sleep 0.5
-  shot "$2"
-  ui 'key code 36'; sleep 3
-}
-give github_pat_00000000000000000000 update-key
-shot update-wrong
-check "a wrong key turns nothing on" [ ! -e "$folder/on.txt" ]
-ui 'key code 53'; sleep 1
-give $key update-key-2
+old; serve; rm -rf "$folder"
+echo "--- found without asking anything"
+open -a $app
 check "the new version is downloaded" wait_for test -f "$folder/ready.txt"
-sleep 2
+sleep 3
 shot update-ready
-check "the key is in no file" bash -c "! grep -rqs $key '$HOME/Library/Application Support/Kimia' --include='*.txt' --include='*.json'"
-ui 'key code 53'; ui 'key code 36'; sleep 1
+ui 'click menu item 2 of menu 1 of menu bar item 2 of menu bar 1' > /dev/null; sleep 1.5
+shot update-page
+ui 'key code 36'; sleep 1
 echo "--- restart into the new version"
 id=io.github.louqman-ets.kimia.finder
 pluginkit -m -i $id
@@ -77,7 +65,6 @@ check "no file left beside the app" bash -c '! ls -A /Applications | grep -i "\.
 xattr -r $app | head -3
 pluginkit -m -v -i $id
 check "the Finder extension is still allowed" bash -c "pluginkit -m -i $id | grep -q '+'"
-check "without any question of the Keychain" bash -c '! pgrep -x SecurityAgent'
 
 echo "--- installed when the app is left"
 old; again; rm -f "$folder/ready.txt"
@@ -97,6 +84,12 @@ check "the conversion is made" wait_for test -f /tmp/guide.pdf
 check "then the new version is installed" wait_for is_new
 sleep 2
 
+echo "--- turned off"
+old; again; rm -f "$folder/ready.txt"; touch "$folder/off.txt"
+asked=$(wc -l < dist/server.txt)
+$app/Contents/MacOS/Kimia --update
+check "nothing is asked on the network" [ "$(wc -l < dist/server.txt)" = "$asked" ]
+
 echo "--- a file that is not the right one"
 old; again; rm -f "$folder/ready.txt"
 serve wrong
@@ -105,6 +98,5 @@ check "is never installed" [ "$(now)" = 0.0.1 ]
 tail -4 dist/server.txt
 log show --last 4m --style compact --predicate 'eventMessage CONTAINS[c] "kimia" AND (eventMessage CONTAINS "kTCCServiceSystemPolicyAppBundles" OR eventMessage CONTAINS "prevented")' | tail -8 | cut -c1-300
 kill $server
-security delete-generic-password -s Kimia >/dev/null 2>&1
 echo "$bad failed"
 exit $bad

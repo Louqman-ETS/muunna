@@ -1,14 +1,14 @@
-"""Stands in for GitHub while updates are tried: `update-server.py PORT KEY FILE [wrong]`.
+"""Stands in for GitHub while updates are tried: `update-server.py PORT FILE [wrong]`.
 
-Like GitHub, it wants the key for the list and sends the file from another server, which refuses a
-request that carries the key. With `wrong`, the fingerprint announced is not the one of the file."""
+Like GitHub, it sends the file from another server. With `wrong`, the fingerprint announced is not the
+one of the file."""
 import hashlib, http.server, json, os, re, sys, threading
 
-port, key, path = int(sys.argv[1]), sys.argv[2], sys.argv[3]
+port, path = int(sys.argv[1]), sys.argv[2]
 name = os.path.basename(path)
 version = re.search(r"\d+\.\d+\.\d+", name)[0]
 data = open(path, "rb").read()
-sha = "0" * 64 if "wrong" in sys.argv[4:] else hashlib.sha256(data).hexdigest()
+sha = "0" * 64 if "wrong" in sys.argv[3:] else hashlib.sha256(data).hexdigest()
 asset = {"id": 7, "name": name, "state": "uploaded", "size": len(data), "digest": "sha256:" + sha}
 releases = [{"tag_name": "v" + version, "draft": False, "prerelease": True, "assets": [asset]}]
 
@@ -23,11 +23,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
-        given = self.headers.get("Authorization")
         if self.server.server_port == port + 1:
-            return self.send(400 if given else 200, b"" if given else data)
-        if given != "Bearer " + key:
-            return self.send(401, b"{}")
+            return self.send(200, data)
         if self.path.startswith("/releases?"):
             return self.send(200, json.dumps(releases).encode())
         if self.path == "/releases/assets/7" and self.headers.get("Accept") == "application/octet-stream":

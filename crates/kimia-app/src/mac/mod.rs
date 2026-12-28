@@ -240,14 +240,6 @@ fn main_menu(mtm: MainThreadMarker) -> Retained<NSMenu> {
         Some((text::menu_quit(), sel!(terminate:), "q")),
     ]);
     add(text::menu_file(), &[Some((text::choose_files(), sel!(pickFiles:), "o")), None, Some((text::menu_close(), sel!(performClose:), "w"))]);
-    add(text::menu_edit(), &[
-        Some((text::menu_undo(), sel!(undo:), "z")),
-        None,
-        Some((text::menu_cut(), sel!(cut:), "x")),
-        Some((text::menu_copy(), sel!(copy:), "c")),
-        Some((text::menu_paste(), sel!(paste:), "v")),
-        Some((text::menu_select_all(), sel!(selectAll:), "a")),
-    ]);
     add(text::menu_window(), &[Some((text::menu_minimize(), sel!(performMiniaturize:), "m"))]);
     bar
 }

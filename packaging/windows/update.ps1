@@ -3,7 +3,6 @@
 $ErrorActionPreference = 'Stop'
 Set-Location "$PSScriptRoot\..\.."
 . "$PSScriptRoot\tools.ps1"
-$key = 'github_pat_11111111111111111111'
 $setup = (Get-ChildItem dist\Kimia-*-windows.exe)[0].FullName
 $new = (Get-FileHash dist\Kimia\Kimia.exe).Hash
 $home1 = "$env:LOCALAPPDATA\Programs\Kimia"
@@ -18,23 +17,16 @@ Copy-Item target\release\kimia-app.exe dist\old.exe
 
 function Serve($mode) {
     if ($script:server) { $script:server | Stop-Process -Force }
-    $script:server = Start-Process python "packaging\update-server.py 8127 $key `"$setup`" $mode" -PassThru -NoNewWindow -RedirectStandardOutput dist\server.txt
+    $script:server = Start-Process python "packaging\update-server.py 8127 `"$setup`" $mode" -PassThru -NoNewWindow -RedirectStandardOutput dist\server.txt
     Start-Sleep 2
 }
 function Old { Get-Process Kimia -ErrorAction Ignore | Stop-Process -Force; Start-Sleep 1; Copy-Item dist\old.exe $app -Force }
 function Now { try { (Get-FileHash $app -ErrorAction Stop).Hash } catch { '' } }
-function Again { 'next.txt', 'refused.txt' | ForEach-Object { Remove-Item "$folder\$_" -ErrorAction Ignore } }
+function Again { Remove-Item "$folder\next.txt", "$folder\off.txt" -ErrorAction Ignore }
 function Press($name) {
     $e = Find $name
     if (-not $e) { "      not on screen: $name"; return }
     $e.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); Start-Sleep 1
-}
-function Type-Key($k) {
-    $test = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ClassNameProperty), 'PasswordBox'
-    $e = [Windows.Automation.AutomationElement]::RootElement.FindFirst('Descendants', $test)
-    $e.SetFocus(); Start-Sleep -Milliseconds 300
-    [System.Windows.Forms.Clipboard]::SetText($k)
-    [System.Windows.Forms.SendKeys]::SendWait('^a^v'); Start-Sleep 1
 }
 
 Start-Process $setup '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait
@@ -42,21 +34,15 @@ Start-Process $app '--short-menu' -Wait
 Start-Sleep 5
 # Has Windows load the library of the menu, so that the update meets it in use.
 $object = [Activator]::CreateInstance([Type]::GetTypeFromCLSID('6b1d7a52-0c5e-4f43-9d0a-3f6c2b8e71a4'))
-Old; Serve
-'--- the user gives the key'
-Start-Process $app; Start-Sleep 4
-Press 'Mises à jour automatiques'
-Type-Key 'github_pat_00000000000000000000'
-Press 'Activer'
-Check 'a wrong key is refused' ($null -ne (Find 'GitHub ne reconnaît pas cette clé.'))
-Shot 'update-key'
-Type-Key $key
-Press 'Activer'
-Check 'the new version is downloaded' (WaitFor { Test-Path "$folder\ready.txt" })
-Start-Sleep 2
+Old; Serve; if (Test-Path $folder) { Remove-Item $folder -Recurse -Force }
+'--- found without asking anything'
+Start-Process $app
+Check 'the new version is downloaded' (WaitFor { Test-Path "$folder\ready.txt" } 30)
+Start-Sleep 3
 Shot 'update-ready'
-Check 'the key is in the vault of Windows' ((cmdkey /list | Out-String) -match 'Kimia/GitHub')
-Check 'the key is in no file' (-not (Get-ChildItem "$env:LOCALAPPDATA\Kimia", $home1 -Recurse -File | Where-Object { $_.Length -lt 1MB } | Select-String $key -List))
+Press 'Mises à jour automatiques'
+Shot 'update-page'
+Press 'Retour'
 '--- restart into the new version'
 $t = Get-Date
 Quiet 'update' 1 {
@@ -104,6 +90,15 @@ Check 'the conversion is made' $made
 Check 'then the new version is installed' $done
 Start-Sleep 5
 
+'--- turned off'
+Old; Again; Remove-Item "$folder\ready.txt" -ErrorAction Ignore
+Set-Content "$folder\off.txt" ''
+$asked = @(Get-Content dist\server.txt).Count
+Start-Process $app; Start-Sleep 5
+Check 'nothing is asked on the network' (@(Get-Content dist\server.txt).Count -eq $asked)
+Press 'Mises à jour automatiques'
+Shot 'update-off'
+
 '--- a file that is not the right one'
 Old; Again; Remove-Item "$folder\ready.txt" -ErrorAction Ignore
 Serve 'wrong'
@@ -114,6 +109,5 @@ Get-Content dist\server.txt | Select-Object -Last 4
 if (Test-Path "$folder\install.log") { Get-Content "$folder\install.log" | Select-String 'error|abort|in use' | Select-Object -First 10 }
 $server | Stop-Process -Force
 Get-Process Kimia -ErrorAction Ignore | Stop-Process -Force
-cmdkey /delete:Kimia/GitHub | Out-Null
 "$bad failed"
 exit $bad

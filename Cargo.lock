@@ -1873,7 +1873,7 @@ dependencies = [
 
 [[package]]
 name = "kimia-app"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "block2",
  "dispatch2",
@@ -1893,7 +1893,7 @@ dependencies = [
 
 [[package]]
 name = "kimia-cli"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "kimia-core",
  "rayon",
@@ -1901,7 +1901,7 @@ dependencies = [
 
 [[package]]
 name = "kimia-core"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "calamine",
  "csv",
@@ -1937,7 +1937,7 @@ dependencies = [
 
 [[package]]
 name = "kimia-finder"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "kimia-app",
  "kimia-core",
@@ -1949,7 +1949,7 @@ dependencies = [
 
 [[package]]
 name = "kimia-shell"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "kimia-app",
  "kimia-core",
@@ -4052,7 +4052,6 @@ dependencies = [
  "rustc-hash",
  "serde",
  "serde_json",
- "typst-assets",
  "typst-library",
  "typst-syntax",
  "typst-timing",
