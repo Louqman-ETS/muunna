@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: build-${{ inputs.windows }}-${{ inputs.macos }}
+  group: build-${{ github.ref }}-${{ inputs.windows }}-${{ inputs.macos }}
   cancel-in-progress: true
 
 env:
