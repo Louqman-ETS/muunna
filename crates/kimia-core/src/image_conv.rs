@@ -120,7 +120,7 @@ pub fn encode(img: &DynamicImage, to: Format, quality: u8) -> Result<Vec<u8>> {
             });
         }
         Format::Avif => {
-            let enc = image::codecs::avif::AvifEncoder::new_with_speed_quality(&mut out, 8, quality.clamp(1, 100));
+            let enc = image::codecs::avif::AvifEncoder::new_with_speed_quality(&mut out, 10, quality.clamp(1, 100));
             DynamicImage::from(img.to_rgba8()).write_with_encoder(enc).map_err(invalid)?;
         }
         Format::Png => {
