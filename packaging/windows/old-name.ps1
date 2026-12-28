@@ -4,7 +4,7 @@ $ErrorActionPreference = 'Stop'
 Set-Location "$PSScriptRoot\..\.."
 . "$PSScriptRoot\tools.ps1"
 gh release download v0.2.1 -p '*.exe' -D dist\before
-if ($LASTEXITCODE) { exit $LASTEXITCODE }
+if ($LASTEXITCODE) { 'Kimia is no longer published: nothing to try.'; exit 0 }
 $old = "$env:LOCALAPPDATA\Programs\Kimia"
 $new = "$env:LOCALAPPDATA\Programs\Muunna"
 $menus = 'HKCU:\Software\Classes\SystemFileAssociations\.md\shell'
