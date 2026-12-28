@@ -53,8 +53,13 @@ jobs:
       - if: ${{ !inputs.quick }}
         run: |
           cargo test --release --locked -p kimia-app --lib -- --ignored follows_github
+          $env:KIMIA_AS = '0.0.1'
+          cargo test --release --locked -p kimia-app --lib -- --ignored --nocapture private_repository
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:KIMIA_KEY = $null
           ./packaging/windows/update.ps1
         shell: powershell
+        env: { KIMIA_KEY: "${{ github.token }}" }
         timeout-minutes: 12
       - uses: actions/upload-artifact@v4
         if: always()
@@ -82,7 +87,11 @@ jobs:
       - run: ./packaging/macos/smoke.sh
         timeout-minutes: 8
       - if: ${{ !inputs.quick }}
-        run: ./packaging/macos/update.sh
+        run: |
+          KIMIA_AS=0.0.1 cargo test --release --locked --target aarch64-apple-darwin -p kimia-app --lib -- --ignored --nocapture private_repository
+          unset KIMIA_KEY
+          ./packaging/macos/update.sh
+        env: { KIMIA_KEY: "${{ github.token }}" }
         timeout-minutes: 10
       - uses: actions/upload-artifact@v4
         if: always()

@@ -320,10 +320,8 @@ pub fn background() {
 
 /// Starts `Kimia --update` if there is something to do.
 pub fn start_background() {
-    if wanted() {
-        if let Ok(exe) = std::env::current_exe() {
-            let _ = std::process::Command::new(exe).arg("--update").spawn();
-        }
+    if wanted() && let Ok(exe) = std::env::current_exe() {
+        let _ = std::process::Command::new(exe).arg("--update").spawn();
     }
 }
 
@@ -376,6 +374,20 @@ mod tests {
         assert_eq!(look("github_pat_00000000000000000000", &dir), Err(Trouble::Key));
         assert_eq!(look("github_pat_11111111111111111111", &dir), Ok(()));
         let r = ready(&dir).unwrap();
+        assert_eq!(fingerprint(&r.file).unwrap(), r.sha256);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// With a key for the real repository in KIMIA_KEY, built with KIMIA_AS=0.0.1.
+    #[test]
+    #[ignore]
+    fn downloads_from_the_private_repository() {
+        let dir = std::env::temp_dir().join(format!("kimia-github-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        assert!(matches!(look("github_pat_00000000000000000000", &dir), Err(Trouble::Key)));
+        assert_eq!(look(&std::env::var("KIMIA_KEY").unwrap(), &dir), Ok(()));
+        let r = ready(&dir).unwrap();
+        println!("version {:?}, {} bytes", r.version, fs::metadata(&r.file).unwrap().len());
         assert_eq!(fingerprint(&r.file).unwrap(), r.sha256);
         fs::remove_dir_all(dir).unwrap();
     }
