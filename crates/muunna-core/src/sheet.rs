@@ -167,7 +167,7 @@ fn guess(s: &str, decimal_comma: bool) -> Value {
 pub fn write_csv(sheet: &Sheet, to: Format) -> Result<Vec<u8>> {
     let delim = if to == Format::Tsv { b'\t' } else { b',' };
     // The mark makes Excel read accents correctly.
-    let mut out = if to == Format::Csv && !sheet.rows.iter().flatten().all(|v| v.show().is_ascii()) {
+    let mut out = if to == Format::Csv && sheet.rows.iter().flatten().any(|v| matches!(v, Value::Text(s) if !s.is_ascii())) {
         vec![0xef, 0xbb, 0xbf]
     } else {
         Vec::new()
