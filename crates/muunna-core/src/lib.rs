@@ -11,6 +11,7 @@ pub mod doc;
 pub mod external;
 pub mod format;
 pub mod image_conv;
+pub mod merge;
 pub mod pdf;
 pub mod sheet;
 mod pdf_word;
@@ -39,6 +40,8 @@ pub enum Error {
     NoTable,
     #[error("{0} is needed for this conversion and was not found")]
     MissingTool(&'static str),
+    #[error("{0}: {1}")]
+    InFile(String, #[source] Box<Error>),
     #[error("cancelled")]
     Cancelled,
     #[error("{0}")]
