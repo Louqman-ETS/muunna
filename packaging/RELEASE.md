@@ -1,23 +1,11 @@
-## 0.4.1
-**If you have 0.4.0, there is nothing to do:** Muunna installs this version when you close it.
+## 0.5.0
+**If you have Muunna already, there is nothing to do:** it installs this version when you close it.
 
-**Spreadsheets and data**
-- Columns with no name, or with the same name as another one, are no longer lost in JSON.
-- Numbers of 16 digits or more, such as card or order numbers, keep every digit.
-- JSON lists that mix objects with other values keep all their rows.
-- Large CSV files are written faster.
+**Compress.** Photos, PDF, Word, Excel, PowerPoint, videos and sound recordings become lighter, in the same format and without a visible difference. Muunna compares the result with the original, picture by picture, and writes nothing when there is nothing to gain. Nothing to install: videos use what Windows and macOS have, or FFmpeg if you have it.
 
-**Markdown**
-- Asterisks inside code and a backslash at the end of a paragraph are kept.
-- Two documents with the same name each get their own folder of pictures.
+**Merge.** PDF files, pictures, documents and spreadsheets become one PDF, in the order you choose with the mouse. Spreadsheets can also become one Excel file with several sheets, and texts one text.
 
-**Saving**
-- Several conversions running at the same time, even from different programs, can no longer take each other's file name.
-
-**Window**
-- Files that arrive during a conversion wait for the next one, and the results stay in the list.
-
-Thanks to [ironlegends](https://github.com/ironlegends), who found and fixed all of these.
+Both are in the right-click menu, under **Convert**, and in the window. The originals are never touched.
 
 **Coming from Kimia, the old name?** On Windows the installer takes it away and keeps your settings. On a Mac, move the old Kimia to the Trash.
 
