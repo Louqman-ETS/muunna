@@ -22,7 +22,9 @@ pub(crate) fn fonts() -> &'static FontStore {
     static FONTS: OnceLock<FontStore> = OnceLock::new();
     FONTS.get_or_init(|| {
         let mut s = FontStore::new();
-        s.extend(typst_kit::fonts::system());
+        // The variable font of the Windows 11 interface answers to the same name as Segoe UI, but the
+        // weights made from it have no name in a PDF: other programs could not tell what is bold.
+        s.extend(typst_kit::fonts::system().filter(|(p, _)| !p.path.file_name().is_some_and(|n| n.eq_ignore_ascii_case("seguivar.ttf"))));
         s.extend(typst_kit::fonts::embedded());
         s
     })

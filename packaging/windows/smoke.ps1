@@ -53,9 +53,6 @@ Check 'pdf -> docx' (Test-Path "$dir\retour.docx")
 $key = 'HKCU:\Software\Classes\SystemFileAssociations\.md\shell\Kimia'
 Check 'menu entry of .md' (Test-Path -LiteralPath $key)
 Get-ChildItem -LiteralPath "$key\shell" | ForEach-Object { "      " + $_.GetValue('MUIVerb') }
-$verbs = (New-Object -ComObject Shell.Application).NameSpace($dir).ParseName('guide.md').Verbs() | ForEach-Object Name
-"      Explorer says: " + ($verbs -join ' | ')
-Check 'Explorer lists it' ([bool]($verbs -match 'Conver'))
 $command = (Get-ChildItem -LiteralPath "$key\shell" | Where-Object { $_.GetValue('MUIVerb') -eq 'PDF' } | ForEach-Object { (Get-ItemProperty -LiteralPath "$($_.PSPath)\command").'(default)' })
 "      runs: $command"
 $line = $command.Replace('%1', "$dir\guide.md")
@@ -103,15 +100,49 @@ Shot 'window-done'
 Get-Process Kimia -ErrorAction Ignore | Stop-Process -Force
 
 '--- right-click for real'
+Add-Type @'
+using System; using System.Runtime.InteropServices;
+public static class Mouse {
+    [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] static extern void mouse_event(uint f, uint x, uint y, uint d, UIntPtr e);
+    public static void Click(int x, int y, bool right) {
+        SetCursorPos(x, y); System.Threading.Thread.Sleep(300);
+        mouse_event(right ? 8u : 2u, 0, 0, 0, UIntPtr.Zero); mouse_event(right ? 16u : 4u, 0, 0, 0, UIntPtr.Zero);
+    }
+}
+'@
+function Find($name, $seconds = 8) {
+    $test = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::NameProperty), $name
+    $end = (Get-Date).AddSeconds($seconds)
+    while ((Get-Date) -lt $end) {
+        $e = [Windows.Automation.AutomationElement]::RootElement.FindFirst('Descendants', $test)
+        if ($e -and -not $e.Current.BoundingRectangle.IsEmpty) { return $e }
+        Start-Sleep -Milliseconds 300
+    }
+}
+function Click($name, [switch]$right) {
+    $e = Find $name
+    if (-not $e) { "      not on screen: $name"; return }
+    $r = $e.Current.BoundingRectangle
+    [Mouse]::Click($r.X + [Math]::Min(40, $r.Width / 2), $r.Y + $r.Height / 2, $right)
+    Start-Sleep 2
+}
 try {
-    Start-Process explorer.exe "/select,`"$dir\guide.md`""
-    Start-Sleep 5
-    Shot 'explorer'
-    [System.Windows.Forms.SendKeys]::SendWait('+{F10}')
-    Start-Sleep 3
-    Shot 'explorer-menu'
-    [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
-} catch { "no menu picture: $_" }
+    Start-Process explorer.exe "`"$dir`""
+    Start-Sleep 4
+    foreach ($menu in 'short', 'full') {
+        $before = @(Get-ChildItem $dir).Count
+        Click 'guide.md' -right
+        if ($menu -eq 'full') { Click 'Show more options' }
+        Shot "menu-$menu"
+        Click 'Convertir'
+        Shot "menu-$menu-open"
+        Click 'PDF'
+        Check "the $menu menu converts" (WaitFor { @(Get-ChildItem $dir).Count -gt $before } 10)
+        [System.Windows.Forms.SendKeys]::SendWait('{ESC}{ESC}{ESC}')
+        Start-Sleep 1
+    }
+} catch { Check "right-click: $_" $false }
 Get-ChildItem $dir | ForEach-Object { "      $($_.Name)  $($_.Length)" }
 
 '--- uninstall'
