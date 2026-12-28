@@ -1667,7 +1667,17 @@ fn page(sheet: &Sheet, p: &mut Prep, run: &Run, edge: (f64, f64), fonts: &mut Fo
     let mut out = Page { w: sheet.w, h: sheet.h, figs: std::mem::take(&mut p.figs), ..Default::default() };
     let mut rows = std::mem::take(&mut p.rows);
     let feet = rows.split_off(rows.len() - run.rows.1);
-    let body_rows = rows.split_off(run.rows.0);
+    let mut body_rows = rows.split_off(run.rows.0);
+    // Lines at the very edge of the paper have no room to move: they get boxes.
+    if feet.is_empty() {
+        while body_rows.len() > 1 && p.boxes.len() < 40 {
+            let r = &body_rows[body_rows.len() - 1];
+            if r[0].y < sheet.h - 26.0 {
+                break;
+            }
+            p.boxes.extend(body_rows.pop().unwrap().into_iter().map(|s| vec![s]));
+        }
+    }
     let heads = rows;
     // The usual distance between lines.
     let mut steps: Vec<f64> = body_rows

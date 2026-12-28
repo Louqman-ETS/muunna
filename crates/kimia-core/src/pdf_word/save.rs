@@ -18,6 +18,32 @@ fn tw(v: f64) -> i64 {
     (v * 20.0).round() as i64
 }
 
+/// An address that Word accepts, or nothing: a bad one makes it refuse the whole file.
+fn address(s: &str) -> Option<String> {
+    let s = s.trim();
+    let low = s.to_lowercase();
+    let known = ["http://", "https://", "mailto:", "ftp://", "tel:"].iter().find(|p| low.starts_with(**p))?;
+    if s.len() <= known.len() {
+        return None;
+    }
+    let mut out = String::new();
+    let mut anchor = false;
+    for c in s.chars() {
+        match c {
+            '#' if anchor => out.push_str("%23"),
+            '#' => {
+                anchor = true;
+                out.push(c);
+            }
+            c if c <= ' ' || "\"<>\\^`{|}[]".contains(c) => {
+                let _ = write!(out, "%{:02X}", c as u32);
+            }
+            c => out.push(c),
+        }
+    }
+    Some(out)
+}
+
 fn emu(v: f64) -> i64 {
     (v * 12700.0).round() as i64
 }
@@ -197,8 +223,8 @@ impl Writer<'_> {
         for piece in &p.pieces {
             match piece {
                 Piece::Text(t, l) => {
-                    let link = l.link.as_ref().map(|u| {
-                        self.links.iter().position(|x| x == u).unwrap_or_else(|| {
+                    let link = l.link.as_ref().and_then(|u| address(u)).map(|u| Arc::<str>::from(u.as_str())).map(|u| {
+                        self.links.iter().position(|x| *x == u).unwrap_or_else(|| {
                             self.links.push(u.clone());
                             self.links.len() - 1
                         })
@@ -424,7 +450,7 @@ pub fn save(book: &Book, layout: &Layout, title: &str) -> Result<Vec<u8>> {
         }
     }
 
-    let running = layout.pages.iter().any(|p| !p.head.blocks.is_empty() || !p.foot.blocks.is_empty());
+    let running = [layout.pages.iter().any(|p| !p.head.blocks.is_empty()), layout.pages.iter().any(|p| !p.foot.blocks.is_empty())];
     let mut parts: Vec<(String, String)> = Vec::new();
     let mut made: HashMap<(bool, String), usize> = HashMap::new();
     let mut body = String::new();
@@ -432,8 +458,11 @@ pub fn save(book: &Book, layout: &Layout, title: &str) -> Result<Vec<u8>> {
     for (n, s) in sections.iter().enumerate() {
         let p = &layout.pages[s.page];
         let mut sect = String::from("<w:sectPr>");
-        if running && !s.continuous {
+        if !s.continuous {
             for (top, h) in [(true, &p.head), (false, &p.foot)] {
+                if !running[usize::from(!top)] {
+                    continue;
+                }
                 let key = (top, format!("{:?}{:?}", h.key, h.blocks.len()));
                 let id = match made.get(&key) {
                     Some(i) => *i,
@@ -543,7 +572,7 @@ pub fn save(book: &Book, layout: &Layout, title: &str) -> Result<Vec<u8>> {
     pkg.add("word/numbering.xml", num.as_bytes())?;
 
     let font = escape(&base.family);
-    let mut styles = format!("{XML}<w:styles {NS}><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii=\"{font}\" w:hAnsi=\"{font}\" w:cs=\"{font}\" w:eastAsia=\"{font}\"/><w:sz w:val=\"{0}\"/><w:szCs w:val=\"{0}\"/></w:rPr></w:rPrDefault><w:pPrDefault/></w:docDefaults><w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/><w:qFormat/></w:style>", base.size);
+    let mut styles = format!("{XML}<w:styles {NS}><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii=\"{font}\" w:hAnsi=\"{font}\" w:cs=\"{font}\" w:eastAsia=\"{font}\"/><w:sz w:val=\"{0}\"/><w:szCs w:val=\"{0}\"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:widowControl w:val=\"0\"/><w:spacing w:before=\"0\" w:after=\"0\" w:line=\"240\" w:lineRule=\"auto\"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/><w:qFormat/></w:style>", base.size);
     for n in 1..=3 {
         // The look of the first title of this level.
         let look = layout.pages.iter().flat_map(|p| &p.bands).flat_map(|b| &b.blocks).find_map(|b| match b {

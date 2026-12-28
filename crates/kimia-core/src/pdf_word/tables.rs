@@ -185,7 +185,7 @@ pub fn find(rules: &mut Vec<Rule>, areas: &mut Vec<Area>, letters: &mut Vec<Lett
         }
         let (rn, cn) = (ys.len() - 1, xs.len() - 1);
         let area = Rect::new(xs[0], ys[0], xs[cn], ys[rn]);
-        if area.width() < 20.0 || area.height() < 8.0 || rn * cn > 6000 {
+        if area.width() < 20.0 || area.height() < 8.0 || rn * cn > 6000 || cn > 60 {
             continue;
         }
         // A drawing on the lines: a chart, not a table.
