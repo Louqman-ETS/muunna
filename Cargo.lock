@@ -2219,6 +2219,7 @@ dependencies = [
  "jpeg-encoder",
  "krilla",
  "markup5ever_rcdom",
+ "percent-encoding",
  "pulldown-cmark",
  "rayon",
  "resvg 0.51.0",
