@@ -95,6 +95,8 @@ pub struct Para {
     /// Look of the paragraph mark.
     pub end: Look,
     pub floats: Vec<Float>,
+    /// Height of its lines.
+    pub tall: f64,
 }
 
 #[derive(Clone, Debug)]
@@ -183,7 +185,7 @@ impl Seg {
         let y = letters.iter().filter(|l| (l.size - size).abs() < 0.3).map(|l| l.y).next().unwrap_or(letters[0].y);
         Seg { x0: letters[0].x0, x1: letters.iter().map(|l| l.x1).fold(f64::MIN, f64::max), y, size, letters }
     }
-    fn text(&self) -> String {
+    pub fn text(&self) -> String {
         self.letters.iter().map(|l| l.text.as_str()).collect()
     }
 }
@@ -778,6 +780,10 @@ impl Maker<'_> {
                     have += self.width(&r.0, &r.1, size) * r.1.scale as f64 / 100.0 + k as f64 * r.1.spacing as f64 / 20.0;
                     n += k;
                 }
+                let dots = seg.iter().map(|r| r.0.matches('.').count() + 3 * r.0.matches('…').count()).sum::<usize>();
+                if dots > 5 {
+                    continue;
+                }
                 let more = s.x1 - s.x0 - have;
                 if n > 3 && more.abs() > 1.2 && more.abs() < 0.3 * have {
                     let step = (more / n as f64 * 20.0).round() as i32;
@@ -826,7 +832,7 @@ impl Maker<'_> {
                 }
             }
             Align::Left if !rtl => {
-                let slack = 0.4;
+                let slack = 1.6;
                 if n > 1 {
                     let w = if full > low + slack && full < high - slack {
                         full
@@ -837,7 +843,7 @@ impl Maker<'_> {
                     };
                     right = full - w;
                     for (i, h) in spans.iter().enumerate() {
-                        breaks[i] = *h <= w + 0.2;
+                        breaks[i] = *h <= w + 1.0;
                     }
                 } else if low > full - 1.5 && single {
                     right = full - low - 4.0;
@@ -1050,7 +1056,7 @@ impl Maker<'_> {
         } else {
             0
         };
-        Para { pieces, align: geom, left, right, first, stops, pitch, before, after: 0.0, rtl, mark, heading, end: main, floats: Vec::new() }
+        Para { pieces, align: geom, left, right, first, stops, pitch, before, after: 0.0, rtl, mark, heading, end: main, floats: Vec::new(), tall: real }
     }
 
     fn space(&mut self, l: &Line) -> f64 {
@@ -1200,7 +1206,16 @@ fn gutter(v: &[Node], within: (f64, f64)) -> Option<(f64, f64)> {
                     })
                 })
             };
-            if clash {
+            // Nothing can stand beside a table in the flow of the text.
+            let table = v.iter().filter(|n| matches!(n, Node::Table(_))).any(|t| {
+                let r = t.r();
+                (r.x1 <= cut || r.x0 >= cut)
+                    && v.iter().any(|o| {
+                        let q = o.r();
+                        !matches!(o, Node::Pic(..)) && q.y0 < r.y1 - 2.0 && r.y0 + 2.0 < q.y1 && (if r.x1 <= cut { q.x0 >= cut } else { q.x1 <= cut })
+                    })
+            });
+            if clash || table {
                 best = Some((end, a));
             } else if left && l >= 3 && r >= 3 {
                 let (fl, fr) = (fl / l as f64 / (end - within.0), fr / r as f64 / (within.1 - a));
@@ -1451,31 +1466,104 @@ fn merge(mut v: Vec<(Rect, HashSet<u32>)>, page: f64) -> Vec<Fig> {
     v.into_iter().map(|(r, ops)| Fig { r, ops, pic: None }).collect()
 }
 
-/// Rows of the top or the bottom that come back on the neighbouring pages.
-fn running(preps: &[Prep], sheets: &[Sheet]) -> Vec<(usize, usize)> {
-    let key = |r: &Vec<Seg>| -> (String, f64, f64) {
-        let t: String = r.iter().map(|s| s.text()).collect::<Vec<_>>().join(" ");
+/// What belongs to the header and to the footer of a page.
+#[derive(Default, Clone)]
+struct Run {
+    /// Rows from the top and from the bottom.
+    rows: (usize, usize),
+    /// Tables, by their number.
+    top: Vec<usize>,
+    end: Vec<usize>,
+    /// Pictures, areas, lines and drawings that come back, by their number.
+    pics: Vec<usize>,
+    areas: Vec<usize>,
+    rules: Vec<usize>,
+    figs: Vec<usize>,
+}
+
+/// Rows and tables of the top or the bottom that come back on the neighbouring pages.
+fn running(preps: &[Prep], sheets: &[Sheet]) -> Vec<Run> {
+    struct Item {
+        text: String,
+        y: f64,
+        x: (f64, f64),
+        table: Option<usize>,
+    }
+    let clean = |t: String| -> String {
         let t: String = t.chars().map(|c| if c.is_ascii_digit() { '#' } else { c }).collect();
-        let short = t.trim_matches(|c: char| !c.is_alphanumeric() && c != '#').replace("###", "#").replace("##", "#");
-        (short, r[0].y, (r[0].x0 + r[r.len() - 1].x1) / 2.0)
+        t.trim_matches(|c: char| !c.is_alphanumeric() && c != '#').replace("###", "#").replace("##", "#")
     };
-    let keys: Vec<Vec<(String, f64, f64)>> = preps.iter().map(|p| p.rows.iter().map(key).collect()).collect();
-    let same = |a: &(String, f64, f64), b: &(String, f64, f64)| a.0 == b.0 && (a.1 - b.1).abs() < 2.0;
+    let items: Vec<Vec<Item>> = preps
+        .iter()
+        .map(|p| {
+            let mut v: Vec<Item> = p.rows.iter().map(|r| Item { text: clean(r.iter().map(|s| s.text()).collect::<Vec<_>>().join(" ")), y: r[0].y, x: (r[0].x0, r[r.len() - 1].x1), table: None }).collect();
+            v.extend(p.grids.iter().enumerate().map(|(i, g)| {
+                let r = g.r();
+                Item { text: format!("{}/{:.0}/{}", clean(g.text()), r.height() / 3.0, r.x0.round()), y: r.y1, x: (r.x0, r.x1), table: Some(i) }
+            }));
+            v.sort_by(|a, b| a.y.total_cmp(&b.y));
+            v
+        })
+        .collect();
     (0..preps.len())
         .map(|i| {
             let others: Vec<usize> = [i.checked_sub(1), Some(i + 1), i.checked_sub(2), Some(i + 2)].into_iter().flatten().filter(|j| *j < preps.len() && (sheets[*j].h - sheets[i].h).abs() < 2.0).collect();
-            let back = |k: &(String, f64, f64)| others.iter().any(|j| keys[*j].iter().any(|o| same(k, o)));
+            // Same left edge, right edge or middle.
+            let place = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).abs() < 3.0 || (a.1 - b.1).abs() < 3.0 || (a.0 + a.1 - b.0 - b.1).abs() < 6.0;
+            let back = |k: &Item| others.iter().any(|j| items[*j].iter().any(|o| o.table.is_some() == k.table.is_some() && o.text == k.text && (o.y - k.y).abs() < 2.0 && place(o.x, k.x)));
             let h = sheets[i].h;
-            let n = keys[i].len();
+            let v = &items[i];
+            let n = v.len();
+            let high = |k: &Item| k.table.map_or(k.y, |t| preps[i].grids[t].r().y0);
+            let mut run = Run::default();
             let mut top = 0;
-            while top < n.min(5) && keys[i][top].1 < 0.17 * h && back(&keys[i][top]) {
+            while top < n.min(8) && high(&v[top]) < 0.17 * h && v[top].y < 0.35 * h && back(&v[top]) {
+                match v[top].table {
+                    Some(t) => run.top.push(t),
+                    None => run.rows.0 += 1,
+                }
                 top += 1;
             }
             let mut end = 0;
-            while end < (n - top).min(5) && keys[i][n - 1 - end].1 > 0.83 * h && back(&keys[i][n - 1 - end]) {
+            while end < (n - top).min(8) && high(&v[n - 1 - end]) > 0.8 * h && back(&v[n - 1 - end]) {
+                match v[n - 1 - end].table {
+                    Some(t) => run.end.push(t),
+                    None => run.rows.1 += 1,
+                }
                 end += 1;
             }
-            (top, end)
+            // Marks laid outside the text, or on every page.
+            let near = |a: Rect, b: Rect| (a.x0 - b.x0).abs() + (a.y0 - b.y0).abs() + (a.x1 - b.x1).abs() + (a.y1 - b.y1).abs() < 2.0;
+            let from = v.get(top).map_or(0.3 * h, |k| high(k) - 8.0);
+            let to = if end < n { v[n - 1 - end].y } else { 0.7 * h };
+            let out = |r: Rect| r.y1 < from || r.y0 > to + 1.0;
+            let around = &others[..others.len().min(2)];
+            let every = |f: &dyn Fn(usize) -> bool, r: Rect| {
+                let hits = around.iter().filter(|j| f(**j)).count();
+                hits > 0 && (out(r) || (hits == around.len() && preps.len() > 2))
+            };
+            for (k, a) in preps[i].pics.iter().enumerate() {
+                if every(&|j| preps[j].pics.iter().any(|b| b.id == a.id && near(a.r, b.r)), a.r) {
+                    run.pics.push(k);
+                }
+            }
+            for (k, a) in preps[i].areas.iter().enumerate() {
+                if every(&|j| preps[j].areas.iter().any(|b| b.color == a.color && near(a.r, b.r)), a.r) {
+                    run.areas.push(k);
+                }
+            }
+            for (k, a) in preps[i].rules.iter().enumerate() {
+                let r = tables::rect(a);
+                if every(&|j| preps[j].rules.iter().any(|b| b.color == a.color && near(r, tables::rect(b))), r) {
+                    run.rules.push(k);
+                }
+            }
+            for (k, a) in preps[i].figs.iter().enumerate() {
+                if every(&|j| preps[j].figs.iter().any(|b| b.ops.len() == a.ops.len() && near(a.r, b.r)), a.r) {
+                    run.figs.push(k);
+                }
+            }
+            run
         })
         .collect()
 }
@@ -1505,7 +1593,7 @@ pub fn layout(book: &mut Book) -> Layout {
     let edges = edges(&preps, &book.pages);
     for (i, p) in preps.iter_mut().enumerate() {
         let sheet = &book.pages[i];
-        out.pages.push(page(sheet, p, runs[i], edges[i], &mut fonts, &families, &book.fonts, body, numbers[i]));
+        out.pages.push(page(sheet, p, &runs[i], edges[i], &mut fonts, &families, &book.fonts, body, numbers[i]));
     }
     // Drawings that come back on every page belong to the header.
     out.fonts = families.into_iter().map(|f| f.0).collect();
@@ -1513,14 +1601,16 @@ pub fn layout(book: &mut Book) -> Layout {
 }
 
 /// The numbers printed at the top or the bottom of the pages, when they follow each other.
-fn numbers(preps: &[Prep], runs: &[(usize, usize)]) -> Vec<Option<i64>> {
+fn numbers(preps: &[Prep], runs: &[Run]) -> Vec<Option<i64>> {
     let found: Vec<HashSet<i64>> = preps
         .iter()
         .zip(runs)
         .map(|(p, r)| {
             let n = p.rows.len();
-            let rows = p.rows[..r.0].iter().chain(&p.rows[n - r.1..]);
-            rows.flatten().flat_map(|s| s.text().split(|c: char| !c.is_alphanumeric()).filter_map(|n| n.parse::<i64>().ok()).collect::<Vec<_>>()).collect()
+            let rows = p.rows[..r.rows.0].iter().chain(&p.rows[n - r.rows.1..]);
+            let mut texts: Vec<String> = rows.flatten().map(Seg::text).collect();
+            texts.extend(r.top.iter().chain(&r.end).map(|t| p.grids[*t].text()));
+            texts.iter().flat_map(|s| s.split(|c: char| !c.is_alphanumeric())).filter_map(|n| n.parse::<i64>().ok()).collect()
         })
         .collect();
     let mut count: HashMap<i64, usize> = HashMap::new();
@@ -1573,11 +1663,11 @@ fn edges(preps: &[Prep], sheets: &[Sheet]) -> Vec<(f64, f64)> {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn page(sheet: &Sheet, p: &mut Prep, run: (usize, usize), edge: (f64, f64), fonts: &mut Fonts, families: &[(Rc<str>, bool)], infos: &[FontInfo], body: f64, number: Option<i64>) -> Page {
+fn page(sheet: &Sheet, p: &mut Prep, run: &Run, edge: (f64, f64), fonts: &mut Fonts, families: &[(Rc<str>, bool)], infos: &[FontInfo], body: f64, number: Option<i64>) -> Page {
     let mut out = Page { w: sheet.w, h: sheet.h, figs: std::mem::take(&mut p.figs), ..Default::default() };
     let mut rows = std::mem::take(&mut p.rows);
-    let feet = rows.split_off(rows.len() - run.1);
-    let body_rows = rows.split_off(run.0);
+    let feet = rows.split_off(rows.len() - run.rows.1);
+    let body_rows = rows.split_off(run.rows.0);
     let heads = rows;
     // The usual distance between lines.
     let mut steps: Vec<f64> = body_rows
@@ -1592,39 +1682,88 @@ fn page(sheet: &Sheet, p: &mut Prep, run: (usize, usize), edge: (f64, f64), font
     out.number = number;
     let mut mk = Maker { fonts, families, infos, marks: std::mem::take(&mut p.marks), usual, body, number: out.number };
     let to_line = |v: &Vec<Vec<Seg>>| v.iter().map(|r| Line::new(r.clone())).collect::<Vec<_>>();
-    let key = |v: &Vec<Vec<Seg>>| {
-        v.iter()
+    let mut grids: Vec<Option<tables::Raw>> = std::mem::take(&mut p.grids).into_iter().map(Some).collect();
+    let mut marks = Marked::default();
+    let pull = |v: &[usize], k: usize| v.contains(&k);
+    // Marks that come back go to the header, or to the footer when they stand low.
+    for (k, q) in p.pics.iter().enumerate().filter(|(k, _)| pull(&run.pics, *k)) {
+        marks.push(sheet.h, q.r, Kind::Pic(What::Image(q.id)), q.op, k as i64);
+    }
+    for (k, q) in p.areas.iter().enumerate().filter(|(k, _)| pull(&run.areas, *k)) {
+        marks.push(sheet.h, q.r, Kind::Area(q.color, q.alpha), q.op, k as i64);
+    }
+    for (k, q) in p.rules.iter().enumerate().filter(|(k, _)| pull(&run.rules, *k)) {
+        marks.push(sheet.h, tables::rect(q), Kind::Line(*q), q.op, k as i64);
+    }
+    for k in &run.figs {
+        let f = &out.figs[*k];
+        marks.push(sheet.h, f.r, Kind::Pic(What::Fig(*k)), f.ops.iter().min().copied().unwrap_or(0), *k as i64);
+    }
+    let drop = |n: usize, gone: &[usize]| (0..n).map(|k| !gone.contains(&k)).collect::<Vec<bool>>();
+    let mut keep = drop(p.pics.len(), &run.pics).into_iter();
+    p.pics.retain(|_| keep.next().unwrap());
+    let mut keep = drop(p.areas.len(), &run.areas).into_iter();
+    p.areas.retain(|_| keep.next().unwrap());
+    let mut keep = drop(p.rules.len(), &run.rules).into_iter();
+    p.rules.retain(|_| keep.next().unwrap());
+
+    let (mut head_end, mut foot_start) = (0.0, sheet.h);
+    for (rows, list, top, floats) in [(heads, &run.top, true, marks.top), (feet, &run.end, false, marks.end)] {
+        if rows.is_empty() && list.is_empty() && floats.is_empty() {
+            continue;
+        }
+        let mut key: Vec<(String, i64)> = rows
+            .iter()
             .map(|r| {
                 let t = r.iter().map(|s| s.text()).collect::<Vec<_>>().join(" ");
-                let t = match out.number {
-                    Some(n) => t.replace(&n.to_string(), "#"),
-                    None => t,
-                };
-                (t, r[0].y.round() as i64)
+                (out.number.map_or(t.clone(), |n| t.replace(&n.to_string(), "#")), r[0].y.round() as i64)
             })
-            .collect::<Vec<_>>()
-    };
-    if !heads.is_empty() {
-        let first = to_line(&heads);
-        let start = (first[0].y - first[0].size * 1.15).max(0.0);
+            .collect();
+        key.extend(floats.iter().map(|f| (String::new(), (f.r.x0 + 7.0 * f.r.y0 + 31.0 * f.r.width() + 97.0 * f.r.height()).round() as i64)));
+        let mut nodes: Vec<Node> = to_line(&rows).into_iter().map(Node::Line).collect();
+        for t in list {
+            if let Some(raw) = grids[*t].take() {
+                let text = raw.text();
+                key.push((out.number.map_or(text.clone(), |n| text.replace(&n.to_string(), "#")), raw.r().y0.round() as i64));
+                nodes.push(Node::Table(tables::fill(raw, &mut mk)));
+            }
+        }
+        let empty = nodes.is_empty();
+        let start = if empty { if top { 20.0 } else { sheet.h - 20.0 } } else { tops(&nodes).max(0.0) - 0.5 };
         let mut cursor = start;
-        out.head = Head { key: key(&heads), blocks: cell(heads.clone(), edge, &mut cursor, &mut mk), distance: start };
-    }
-    if !feet.is_empty() {
-        let first = to_line(&feet);
-        let mut cursor = first[0].y - first[0].size * 1.15;
-        out.foot = Head { key: key(&feet), blocks: cell(feet.clone(), edge, &mut cursor, &mut mk), distance: (sheet.h - cursor).max(0.0) };
+        let mut blocks = Vec::new();
+        stack(nodes, edge, &mut cursor, &mut mk, &mut blocks);
+        if empty {
+            cursor += 0.7;
+        }
+        if !floats.is_empty() {
+            if !matches!(blocks.first(), Some(Block::Para(_))) {
+                blocks.insert(0, Block::Para(spacer(0.7)));
+            }
+            if let Some(Block::Para(q)) = blocks.first_mut() {
+                q.floats = floats;
+            }
+        }
+        let distance = if top { start.max(0.0) } else { (sheet.h - cursor).max(0.0) };
+        let made = Head { key, blocks, distance };
+        if top {
+            out.head = made;
+            head_end = cursor;
+        } else {
+            out.foot = made;
+            foot_start = start;
+        }
     }
     mk.number = None;
 
     // What the page is made of.
     let mut nodes: Vec<Node> = to_line(&body_rows).into_iter().map(Node::Line).collect();
-    for g in std::mem::take(&mut p.grids) {
+    for g in grids.into_iter().flatten() {
         nodes.push(Node::Table(tables::fill(g, &mut mk)));
     }
     let mut floats: Vec<Float> = Vec::new();
     let mut pics: Vec<(What, Rect, u32, usize)> = p.pics.iter().map(|q| (What::Image(q.id), q.r, q.op, 99)).collect();
-    pics.extend(out.figs.iter().enumerate().map(|(i, f)| (What::Fig(i), f.r, f.ops.iter().min().copied().unwrap_or(0), f.ops.len())));
+    pics.extend(out.figs.iter().enumerate().filter(|(i, _)| !run.figs.contains(i)).map(|(i, f)| (What::Fig(i), f.r, f.ops.iter().min().copied().unwrap_or(0), f.ops.len())));
     for (what, r, z, parts) in &pics {
         let clear = |o: Rect| !overlap(o, r.inflate(-1.0, -1.0));
         let alone = nodes.iter().all(|n| match n {
@@ -1657,7 +1796,14 @@ fn page(sheet: &Sheet, p: &mut Prep, run: (usize, usize), edge: (f64, f64), font
     let last = nodes.iter().map(|n| n.r().y1).fold(0.0, f64::max);
     let top = if first < sheet.h { (first - 0.4 * body).clamp(0.0, sheet.h * 0.6) } else { 72.0 };
     // Room under the last line, so that small differences never push it to another page.
-    let bottom = (sheet.h - last - 14.0).clamp(0.0, 72.0);
+    let bottom = (sheet.h - last - 30.0).clamp(0.0, 72.0);
+    // A header or a footer that touches the text would push it: it floats instead.
+    if first < head_end + 1.0 && !out.head.blocks.is_empty() {
+        afloat(&mut out.head, edge, true, sheet.h);
+    }
+    if foot_start < last + 12.0 && !out.foot.blocks.is_empty() {
+        afloat(&mut out.foot, edge, false, sheet.h);
+    }
     out.margins = [edge.0, top, sheet.w - edge.1, bottom];
 
     let mut cuts = Vec::new();
@@ -1666,8 +1812,9 @@ fn page(sheet: &Sheet, p: &mut Prep, run: (usize, usize), edge: (f64, f64), font
     for cols in cuts {
         let mut band = Band::default();
         let n = cols.len();
+        let lone = cols.iter().any(|c| c.2.len() == 1 && matches!(c.2[0], Node::Table(_)));
         let short = |c: &(f64, f64, Vec<Node>)| c.2.iter().filter(|n| matches!(n, Node::Line(_))).count() < 9 && !c.2.iter().any(|n| matches!(n, Node::Table(_)));
-        if n > 1 && (n > 4 || cols.iter().all(short)) {
+        if n > 1 && (n > 4 || lone || cols.iter().all(short)) {
             // A few lines side by side: a table without lines rather than columns of text.
             if out.bands.last().is_none_or(|b| b.cols.len() > 1) {
                 out.bands.push(Band { cols: vec![edge], blocks: Vec::new() });
@@ -1759,6 +1906,7 @@ pub fn spacer(h: f64) -> Para {
         heading: 0,
         end: Look { family: "Arial".into(), size: 2, scale: 100, ..Default::default() },
         floats: Vec::new(),
+        tall: h,
     }
 }
 
@@ -1819,19 +1967,62 @@ fn flow(list: Vec<Node>, col: (f64, f64), at: &mut f64, mk: &mut Maker<'_>, out:
 /// The content of a cell. Columns inside it become a table without lines.
 pub fn cell(rows: Vec<Vec<Seg>>, col: (f64, f64), at: &mut f64, mk: &mut Maker<'_>) -> Vec<Block> {
     let nodes: Vec<Node> = rows.into_iter().filter(|r| !r.is_empty()).map(|r| Node::Line(Line::new(r))).collect();
+    let mut out = Vec::new();
+    stack(nodes, col, at, mk, &mut out);
+    out
+}
+
+/// Lays out things one under the other, with columns as tables.
+fn stack(nodes: Vec<Node>, col: (f64, f64), at: &mut f64, mk: &mut Maker<'_>, out: &mut Vec<Block>) {
     let mut cuts = Vec::new();
     bands(nodes, col, &mut cuts, 0);
-    let mut out = Vec::new();
     for cols in cuts {
         if cols.len() == 1 {
             for (a, b, list) in cols {
-                flow(list, (a, b), at, mk, &mut out);
+                flow(list, (a, b), at, mk, out);
             }
         } else {
-            columns(cols, col, at, mk, &mut out);
+            columns(cols, col, at, mk, out);
         }
     }
-    out
+}
+
+/// Puts a header or a footer in a box of its own, that takes no room.
+fn afloat(h: &mut Head, edge: (f64, f64), top: bool, page: f64) {
+    let mut list = std::mem::take(&mut h.blocks);
+    let mut line = spacer(0.7);
+    if let Some(Block::Para(q)) = list.first_mut() {
+        line.floats = std::mem::take(&mut q.floats);
+    }
+    let (y0, y1) = if top { (h.distance, page * 0.4) } else { (page * 0.6, page - h.distance) };
+    let tall = list.iter().map(height).sum::<f64>() + 4.0;
+    let r = if top { Rect::new(edge.0, y0, edge.1, (y0 + tall).min(y1)) } else { Rect::new(edge.0, (y1 - tall + 4.0).max(y0), edge.1, y1 + 4.0) };
+    line.floats.push(Float { r, kind: Kind::Text(list), behind: false, z: 1 << 20 });
+    h.blocks = vec![Block::Para(line)];
+    h.distance = 1.0;
+}
+
+/// The room that a block was laid in.
+fn height(b: &Block) -> f64 {
+    match b {
+        Block::Para(p) => p.tall + p.before + p.after,
+        Block::Table(t) => t.height(),
+        Block::NextColumn => 0.0,
+    }
+}
+
+/// Marks of the header and of the footer.
+#[derive(Default)]
+struct Marked {
+    top: Vec<Float>,
+    end: Vec<Float>,
+}
+
+impl Marked {
+    fn push(&mut self, h: f64, r: Rect, kind: Kind, z: u32, _k: i64) {
+        let list = if r.center().y > 0.6 * h && r.height() < 0.4 * h { &mut self.end } else { &mut self.top };
+        list.push(Float { r, kind, behind: true, z });
+    }
 }
 
 /// Columns as a table without lines.

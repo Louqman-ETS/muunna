@@ -285,7 +285,8 @@ impl<'a> hi::Device<'a> for Eye<'_> {
                 None => String::new(),
             };
             let text: String = text.chars().filter(|c| !c.is_control() && (!('\u{e000}'..='\u{f8ff}').contains(c) || *c == '\u{f0b7}' || *c == '\u{f0a7}')).collect();
-            let straight = size >= 0.5 && up.y < 0.0 && up.x.abs() < 0.35 * size && (end.y - o.y).abs() < 0.02 * size.max((end.x - o.x).abs()) && end.x >= o.x;
+            // Letters as high as a hand are a drawing.
+            let straight = size >= 0.5 && size < 150.0 && up.y < 0.0 && up.x.abs() < 0.35 * size && (end.y - o.y).abs() < 0.02 * size.max((end.x - o.x).abs()) && end.x >= o.x;
             let known = !text.is_empty() && !text.contains('\u{fffd}') && info.is_some();
             if !straight || !known {
                 if text.trim().is_empty() && known {

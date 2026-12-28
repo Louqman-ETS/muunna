@@ -269,11 +269,7 @@ impl Writer<'_> {
             }
             Kind::Text(blocks) => {
                 let mut inner = String::new();
-                for b in blocks {
-                    if let Block::Para(p) = b {
-                        self.para(p, "", &mut inner);
-                    }
-                }
+                self.blocks(blocks, "", "", &mut inner);
                 (shape(format!("<wps:wsp><wps:cNvSpPr txBox=\"1\"/><wps:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"{w}\" cy=\"{h}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom><a:noFill/><a:ln><a:noFill/></a:ln></wps:spPr><wps:txbx><w:txbxContent>{inner}</w:txbxContent></wps:txbx><wps:bodyPr wrap=\"square\" lIns=\"0\" tIns=\"0\" rIns=\"0\" bIns=\"0\" anchor=\"t\"><a:noAutofit/></wps:bodyPr></wps:wsp>")), "Text", false)
             }
         };

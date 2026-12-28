@@ -65,6 +65,9 @@ impl Raw {
     pub fn r(&self) -> Rect {
         Rect::new(self.xs[0], self.ys[0], self.xs[self.xs.len() - 1], self.ys[self.ys.len() - 1])
     }
+    pub fn text(&self) -> String {
+        self.cells.iter().flat_map(|c| &c.1).flatten().map(Seg::text).collect::<Vec<_>>().join(" ")
+    }
 }
 
 pub fn rect(r: &Rule) -> Rect {
