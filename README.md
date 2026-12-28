@@ -4,7 +4,7 @@
 
 A fast, native file converter for macOS and Windows. Right-click a file, choose **Convert**, pick a format:
 the result appears next to the original, which is never modified. **Compress** makes files lighter without a visible
-difference.
+difference, and **Merge** makes one file of several.
 
 - **Private.** Files never leave the computer. No account, no tracking.
 - **Native.** AppKit on macOS, WinUI 3 on Windows. No web page in disguise.
@@ -49,6 +49,16 @@ version that still looks the same is kept, and nothing is written when there is 
 
 Signed or protected documents are left alone. mp3, m4a and other sounds already packed as well.
 
+## Merge
+
+*Merge* makes one file of several, in the order you give them: drag the files in the window, then choose a name.
+
+| Files | One file |
+|---|---|
+| PDF, documents, presentations, spreadsheets, pictures, mixed as you like | PDF: the pages of a PDF are kept exactly, with links, forms and a bookmark for each file |
+| spreadsheets | Excel, with a sheet for each table (values, without the formatting) |
+| Markdown, text, CSV, TSV, all of the same kind | the same kind; repeated titles of a CSV table are left out |
+
 ## The right-click menu
 
 - **Windows 10**: *Convert* is in the menu.
@@ -71,6 +81,7 @@ updates* in the window (Windows) or in the Muunna menu (macOS) turns this off: M
 muunna report.docx --to pdf
 muunna *.png --to webp -o converted/
 muunna --compress photo.jpg report.pdf
+muunna --merge cover.jpg report.docx annex.pdf -o whole.pdf
 muunna formats pdf
 ```
 
