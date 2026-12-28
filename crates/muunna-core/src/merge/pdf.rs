@@ -52,12 +52,12 @@ struct Layers {
 pub fn merge(parts: Vec<Part>, stop: Stop) -> Result<Vec<u8>> {
     let mut w = Whole { next: 1, version: "1.4".into(), ..Default::default() };
     let root = w.id();
-    for p in parts {
+    for (i, p) in parts.into_iter().enumerate() {
         if stop() {
             return Err(Error::Cancelled);
         }
         let file = p.file;
-        w.take(p, root).map_err(|e| super::in_file(file, e))?;
+        w.take(p, root).map_err(|e| super::in_file(i, file, e))?;
     }
     if w.pages.is_empty() {
         return Err(invalid("no page"));
@@ -199,6 +199,7 @@ impl Whole {
 
         // The page tree of the document hangs whole from the new one: its pages keep all they inherit.
         let tree = doc.get_dictionary_mut(old_root).map_err(invalid)?;
+        tree.set("Type", name("Pages"));
         tree.set("Parent", Object::Reference(root));
         tree.set("Count", order.len() as i64);
         self.pages.push((old_root, order.len()));
@@ -290,7 +291,10 @@ impl Whole {
                 whole.set(key, v.clone());
             }
         }
-        if form.get_deref(b"NeedAppearances", doc).is_ok_and(|v| matches!(v, Object::Boolean(true))) {
+        // Asks the reader to draw every field again, those of the other documents too: only
+        // when some would stay empty without it.
+        let bare = |o: &Object| o.as_dict().is_ok_and(|d| is_name(d, b"Subtype", b"Widget") && !d.has(b"AP"));
+        if form.get_deref(b"NeedAppearances", doc).is_ok_and(|v| matches!(v, Object::Boolean(true))) && doc.objects.values().any(bare) {
             whole.set("NeedAppearances", true);
         }
         // Fonts and others used when a field is filled in.

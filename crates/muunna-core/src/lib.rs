@@ -40,8 +40,9 @@ pub enum Error {
     NoTable,
     #[error("{0} is needed for this conversion and was not found")]
     MissingTool(&'static str),
-    #[error("{0}: {1}")]
-    InFile(String, #[source] Box<Error>),
+    /// One of the files to merge, by its place in the list.
+    #[error("{name}: {source}")]
+    InFile { at: usize, name: String, source: Box<Error> },
     #[error("cancelled")]
     Cancelled,
     #[error("{0}")]
