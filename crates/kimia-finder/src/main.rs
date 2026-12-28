@@ -32,6 +32,7 @@ mod mac {
                 let root = NSURL::fileURLWithPath(&NSString::from_str("/"));
                 // SAFETY: called while the extension starts, as documented.
                 unsafe { FIFinderSyncController::defaultController().setDirectoryURLs(Some(&NSSet::from_retained_slice(&[root]))) };
+                log("ready");
                 this
             }
 
@@ -65,8 +66,12 @@ mod mac {
         if kind != FIMenuKind::ContextualMenuForItems {
             return None;
         }
-        let mtm = MainThreadMarker::new()?;
-        let to = menu_targets(&selection());
+        // SAFETY: Finder may ask from another thread, and waits for the answer. The menu is not shown
+        // here: it is copied and sent to Finder, so no other thread ever touches it.
+        let mtm = unsafe { MainThreadMarker::new_unchecked() };
+        let files = selection();
+        let to = menu_targets(&files);
+        log(&format!("menu for {} files: {} formats", files.len(), to.len()));
         if to.is_empty() {
             return None;
         }
@@ -99,12 +104,20 @@ mod mac {
         urls.iter().flat_map(|u| u.to_vec()).filter_map(|u| Some(PathBuf::from(u.path()?.to_string()))).collect()
     }
 
+    /// Visible in Console; only counts, never file names.
+    fn log(s: &str) {
+        // SAFETY: the format takes one object.
+        unsafe { NSLog(&*NSString::from_str("%{public}@"), &*NSString::from_str(s)) };
+    }
+
     unsafe extern "C" {
+        fn NSLog(format: *const NSString, ...);
         fn NSExtensionMain(argc: i32, argv: *const *const std::ffi::c_char) -> i32;
     }
 
     pub fn main() {
         use objc2::ClassType;
+        log("start");
         // Registers the class named in Info.plist before the system looks for it.
         let _ = Sync::class();
         let name = c"KimiaFinder";

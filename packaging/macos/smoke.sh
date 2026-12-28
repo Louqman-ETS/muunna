@@ -116,6 +116,7 @@ n=$(ls "$dir" | wc -l)
 osascript -e 'tell application "System Events" to key code 36'
 made() { [ "$(ls "$dir" | wc -l)" -gt "$n" ]; }
 check "the Finder menu converts" wait_for made
+log show --last 3m --style compact --predicate 'process == "KimiaFinder"' | grep -v "CoreAnalytics\|cfprefsd" | tail -40 | cut -c1-300
 ls -la "$dir"
 crashes=$(ls ~/Library/Logs/DiagnosticReports 2>/dev/null | grep -i kimia)
 [ -n "$crashes" ] && { echo "$crashes"; for c in $crashes; do head -c 6000 ~/Library/Logs/DiagnosticReports/$c; done; }
