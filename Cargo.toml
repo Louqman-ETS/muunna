@@ -1,0 +1,26 @@
+[workspace]
+resolver = "3"
+members = ["crates/kimia-core", "crates/kimia-cli", "crates/kimia-app"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "MIT"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+strip = true
+
+# Dépendances optimisées même en debug : les conversions restent rapides pendant le développement.
+[profile.dev.package."*"]
+opt-level = 2
+
+# Profil rapide à compiler, pour les essais.
+[profile.fast]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true
