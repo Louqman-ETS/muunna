@@ -1,8 +1,9 @@
 //! `muunna report.md --to pdf`
 
+use muunna_core::compress::{self, Compressed};
 use muunna_core::{Fidelity, Format, Job, Kind, Options, convert, default_output, targets};
 use rayon::prelude::*;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
@@ -11,10 +12,12 @@ const HELP: &str = "Convert files from one format to another, offline.
 
 Usage:
   muunna <file>... --to <format> [options]
+  muunna <file>... --compress [options]
   muunna formats [<extension>]
 
 Options:
   -t, --to <format>      Target format: pdf, docx, png, xlsx...
+  -c, --compress         Make the files lighter without a visible loss, in the same format
   -o, --output <path>    Output file, or folder when there are several inputs
   -q, --quality <1-100>  Quality of lossy pictures and videos (default 88)
       --dpi <number>     Resolution of pages turned into pictures (default 150)
@@ -39,6 +42,7 @@ fn run() -> Result<bool, String> {
     let mut args = std::env::args_os().skip(1);
     let (mut inputs, mut to, mut output, mut jobs) = (Vec::<PathBuf>::new(), None, None::<PathBuf>, 0usize);
     let mut options = Options::default();
+    let mut lighter = false;
     while let Some(a) = args.next() {
         let mut value = |name: &str| args.next().ok_or(format!("{name} needs a value"));
         let text = |v: std::ffi::OsString| v.to_string_lossy().into_owned();
@@ -55,6 +59,7 @@ fn run() -> Result<bool, String> {
                 let v = text(value("--to")?);
                 to = Some(Format::from_ext(&v).ok_or(format!("unknown format: {v}"))?);
             }
+            Some("-c" | "--compress") => lighter = true,
             Some("-o" | "--output") => output = Some(value("--output")?.into()),
             Some("-q" | "--quality") => {
                 let v = text(value("--quality")?);
@@ -76,8 +81,14 @@ fn run() -> Result<bool, String> {
     if inputs.is_empty() {
         return Err(format!("no file given\n\n{HELP}"));
     }
-    let to = to.ok_or("which format? add --to pdf, for example")?;
     rayon::ThreadPoolBuilder::new().num_threads(jobs).build_global().map_err(|e| e.to_string())?;
+    if lighter {
+        if to.is_some() {
+            return Err("--compress keeps the format: leave out --to".into());
+        }
+        return Ok(make_lighter(&inputs, output.as_deref()));
+    }
+    let to = to.ok_or("which format? add --to pdf, for example")?;
 
     let several = inputs.len() > 1;
     let cancel = AtomicBool::new(false);
@@ -102,6 +113,40 @@ fn run() -> Result<bool, String> {
         }
     });
     Ok(ok.into_inner())
+}
+
+fn make_lighter(inputs: &[PathBuf], output: Option<&Path>) -> bool {
+    let cancel = AtomicBool::new(false);
+    let ok = AtomicBool::new(true);
+    let one = |input: &PathBuf| {
+        let start = Instant::now();
+        let from = Format::detect(input);
+        let beside = |dir| from.map(|f| compress::output(input, f, " - compressed", dir));
+        let out = match output {
+            Some(o) if inputs.len() > 1 || o.is_dir() => beside(Some(o)),
+            Some(o) => Some(o.to_path_buf()),
+            None => beside(None),
+        };
+        let made = match (from.filter(|f| compress::offered(*f)), out) {
+            (Some(_), Some(out)) => compress::compress(input, &out, &cancel).map_err(|e| e.to_string()),
+            _ => Err("this type of file cannot be compressed here".into()),
+        };
+        match made {
+            Ok(Compressed::Lighter { file, before, after }) => {
+                println!("{} -> {}: {before} -> {after} bytes, {}% ({:.0?})", input.display(), file.display(), after * 100 / before.max(1), start.elapsed());
+            }
+            Ok(Compressed::Already) => println!("{}: already well compressed", input.display()),
+            Err(e) => {
+                ok.store(false, Ordering::Relaxed);
+                eprintln!("{}: {e}", input.display());
+            }
+        }
+    };
+    // A video keeps the whole processor busy by itself.
+    let (videos, others): (Vec<_>, Vec<_>) = inputs.iter().partition(|i| Format::from_name(i).is_some_and(|f| f.kind() == Kind::Video));
+    others.par_iter().for_each(|i| one(i));
+    videos.iter().for_each(|i| one(i));
+    ok.into_inner()
 }
 
 fn formats(ext: Option<&PathBuf>) -> Result<bool, String> {

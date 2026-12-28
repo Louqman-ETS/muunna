@@ -6,7 +6,7 @@
 #![allow(non_snake_case)]
 
 use muunna_app::text;
-use muunna_core::{Format, menu_targets};
+use muunna_core::{Format, Menu, menu};
 use std::sync::Mutex;
 use std::ffi::c_void;
 use std::path::PathBuf;
@@ -44,6 +44,7 @@ impl Drop for Alive {
 enum Entry {
     Root,
     To(Format),
+    Lighter,
     Separator,
     More,
 }
@@ -52,7 +53,7 @@ enum Entry {
 struct Command {
     entry: Entry,
     /// What the sub-menu of the root is made of, read when the state is asked.
-    offer: Mutex<Vec<Format>>,
+    offer: Mutex<Menu>,
     _alive: Alive,
 }
 
@@ -98,6 +99,7 @@ impl IExplorerCommand_Impl for Command_Impl {
         copy(match self.entry {
             Entry::Root => text::convert(),
             Entry::To(f) => text::format(f),
+            Entry::Lighter => text::compress(),
             Entry::More => text::more(),
             Entry::Separator => "",
         })
@@ -122,7 +124,7 @@ impl IExplorerCommand_Impl for Command_Impl {
         if self.entry != Entry::Root {
             return Ok(ECS_ENABLED.0 as u32);
         }
-        let offer = menu_targets(&files(items));
+        let offer = menu(&files(items));
         let show = !offer.is_empty();
         *self.offer.lock().unwrap_or_else(|e| e.into_inner()) = offer;
         Ok(if show { ECS_ENABLED.0 } else { ECS_HIDDEN.0 } as u32)
@@ -134,6 +136,9 @@ impl IExplorerCommand_Impl for Command_Impl {
         match self.entry {
             Entry::To(f) => {
                 c.args(["--convert", f.ext()]);
+            }
+            Entry::Lighter => {
+                c.arg("--compress");
             }
             Entry::More => {}
             Entry::Root | Entry::Separator => return Ok(()),
@@ -154,8 +159,15 @@ impl IExplorerCommand_Impl for Command_Impl {
         if self.entry != Entry::Root {
             return Err(E_NOTIMPL.into());
         }
-        let mut list: Vec<Entry> = self.offer.lock().unwrap_or_else(|e| e.into_inner()).iter().copied().map(Entry::To).collect();
-        list.extend([Entry::Separator, Entry::More]);
+        let offer = self.offer.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let mut list: Vec<Entry> = offer.formats.into_iter().map(Entry::To).collect();
+        if !list.is_empty() {
+            list.push(Entry::Separator);
+        }
+        if offer.lighter {
+            list.push(Entry::Lighter);
+        }
+        list.push(Entry::More);
         Ok(List { list, at: AtomicUsize::new(0), _alive: Alive::new() }.into())
     }
 }

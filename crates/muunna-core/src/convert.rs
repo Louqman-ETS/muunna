@@ -610,9 +610,26 @@ pub fn common_targets(from: &[Format]) -> Vec<(Format, Fidelity)> {
 
 /// Entries of the right-click menu, decided from the names alone: a menu has to open at once,
 /// even on a slow network drive.
-pub fn menu_targets(files: &[PathBuf]) -> Vec<Format> {
+pub fn menu(files: &[PathBuf]) -> Menu {
     const LONGEST: usize = 9;
     let from: Option<Vec<Format>> = files.iter().map(|f| Format::from_name(f)).collect();
-    let Some(from) = from.filter(|f| !f.is_empty()) else { return Vec::new() };
-    common_targets(&from).into_iter().map(|t| t.0).take(LONGEST).collect()
+    let Some(from) = from.filter(|f| !f.is_empty()) else { return Menu::default() };
+    Menu {
+        formats: common_targets(&from).into_iter().map(|t| t.0).take(LONGEST).collect(),
+        lighter: from.iter().all(|f| crate::compress::offered(*f)),
+    }
+}
+
+/// What the right-click menu offers for a selection.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Menu {
+    pub formats: Vec<Format>,
+    /// Whether the files can be made lighter.
+    pub lighter: bool,
+}
+
+impl Menu {
+    pub fn is_empty(&self) -> bool {
+        self.formats.is_empty() && !self.lighter
+    }
 }

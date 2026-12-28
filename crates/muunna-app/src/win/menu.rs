@@ -4,6 +4,7 @@
 //! its short menu only accepts signed packages, see `packaging/windows`.
 
 use muunna_app::text;
+use muunna_core::compress::offered;
 use muunna_core::{Format, targets};
 use std::path::PathBuf;
 use windows::Win32::System::Registry::*;
@@ -59,7 +60,8 @@ pub fn register() -> Result<()> {
     unregister()?;
     for f in Format::ALL {
         let to = targets(*f);
-        if to.is_empty() {
+        let lighter = offered(*f);
+        if to.is_empty() && !lighter {
             continue;
         }
         for ext in f.extensions().iter().filter(|e| !e.contains('.')) {
@@ -75,6 +77,14 @@ pub fn register() -> Result<()> {
                 set(&k, Some("MUIVerb"), text::format(*t))?;
                 set(&k, Some("MultiSelectModel"), "Player")?;
                 set(&format!("{k}\\command"), None, &format!("\"{exe}\" --convert {} \"%1\"", t.ext()))?;
+            }
+            if lighter {
+                let k = format!("{root}\\shell\\90lighter");
+                set(&k, Some("MUIVerb"), text::compress())?;
+                set(&k, Some("MultiSelectModel"), "Player")?;
+                // ECF_SEPARATORBEFORE
+                set_number(&k, "CommandFlags", 0x20)?;
+                set(&format!("{k}\\command"), None, &format!("\"{exe}\" --compress \"%1\""))?;
             }
             let k = format!("{root}\\shell\\99more");
             set(&k, Some("MUIVerb"), text::more())?;
