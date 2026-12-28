@@ -178,6 +178,22 @@ fn archives_are_repacked_and_stay_inside() {
 }
 
 #[test]
+fn markdown_links_to_its_own_image_folder() {
+    let d = Dir::new("linked");
+    let png = d.0.join("pic.png");
+    image::RgbImage::new(1, 1).save(&png).unwrap();
+    let html = d.put("note #1%20(.html", r#"<img src="pic.png">"#);
+    let existing = d.0.join("out/note #1%20(_images");
+    std::fs::create_dir_all(&existing).unwrap();
+    let md = d.run(&html, Format::Markdown).unwrap();
+    let text = std::fs::read_to_string(&md).unwrap();
+    let doc = muunna_core::doc::markdown::read(&text, Some(&md));
+    assert_eq!(doc.images.len(), 1, "{text}");
+    assert_eq!(*doc.images[0].data, std::fs::read(png).unwrap());
+    assert_eq!(existing.read_dir().unwrap().count(), 0);
+}
+
+#[test]
 fn nothing_is_replaced_and_nothing_is_left_behind() {
     let d = Dir::new("names");
     let md = d.put("a.md", "# un");

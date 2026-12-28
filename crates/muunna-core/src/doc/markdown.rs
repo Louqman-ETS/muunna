@@ -364,7 +364,9 @@ fn level_num(l: HeadingLevel) -> u8 {
 
 /// Writes Markdown. Pictures are referenced as `<folder>/image-N.ext`; the caller stores them.
 pub fn write(doc: &Document, folder: &str) -> String {
-    let mut w = Writer { doc, folder, notes: Vec::new() };
+    let folder = folder.replace('%', "%25").replace(' ', "%20").replace('#', "%23").replace('?', "%3F")
+        .replace('(', "%28").replace(')', "%29");
+    let mut w = Writer { doc, folder: &folder, notes: Vec::new() };
     let mut out = String::new();
     if let Some(t) = &doc.meta.title {
         let first = doc.title().unwrap_or_default();
@@ -426,7 +428,7 @@ impl Writer<'_> {
     fn image(&self, r: &ImageRef) -> String {
         let p = &self.doc.images[r.id];
         let alt = escape(&r.alt.replace('\n', " "));
-        format!("![{alt}]({}/image-{}.{})", self.folder.replace(' ', "%20"), r.id + 1, p.ext)
+        format!("![{alt}]({}/image-{}.{})", self.folder, r.id + 1, p.ext)
     }
 
     fn inlines(&mut self, list: &[Inline], heading: bool) -> String {
