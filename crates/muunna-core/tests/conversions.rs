@@ -97,6 +97,9 @@ fn markdown_preserves_a_trailing_backslash() {
     let md = d.run(&txt, Format::Markdown).unwrap();
     let back = std::fs::read_to_string(d.run(&md, Format::Text).unwrap()).unwrap();
     assert!(back.trim_end().ends_with(r"C:\temp\"), "{back}");
+    let html = d.put("end.html", "<p>A<br>&nbsp;</p>");
+    let md = std::fs::read_to_string(d.run(&html, Format::Markdown).unwrap()).unwrap();
+    assert!(md.trim_end().ends_with('A'), "{md}");
 }
 
 #[test]
