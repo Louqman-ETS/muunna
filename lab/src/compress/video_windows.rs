@@ -205,7 +205,8 @@ impl Engine for System<'_> {
             return Err(Error::Other("Windows: incomplete video".into()));
         }
         // Windows leaves out when and where the video was taken.
-        super::mp4::carry(self.input, out)
+        super::mp4::carry(self.input, out);
+        Ok(())
     }
 }
 

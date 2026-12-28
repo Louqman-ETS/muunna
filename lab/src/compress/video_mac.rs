@@ -336,6 +336,8 @@ impl Engine for System<'_> {
             let d = unsafe { open(&made).duration() };
             let length = if d.timescale > 0 { d.value as f64 / d.timescale as f64 } else { 0.0 };
             std::fs::rename(&made, out)?;
+            // The rest of what the phone wrote is copied by the writer.
+            let _ = super::mp4::carry_day(self.input, out);
             // A file cut short must never pass for a light one.
             if (length - self.seconds).abs() > 1.0f64.max(self.seconds * 0.01) { Err(Error::Other("macOS: incomplete video".into())) } else { Ok(()) }
         })

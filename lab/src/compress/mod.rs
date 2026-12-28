@@ -1,5 +1,5 @@
 pub mod images;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 pub mod mp4;
 pub mod video;
 #[cfg(target_os = "macos")]

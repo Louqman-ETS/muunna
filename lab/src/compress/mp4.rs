@@ -1,6 +1,5 @@
 //! What a phone writes in a video beside its pictures: when, where, and with which device.
 
-use crate::Result;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
@@ -43,21 +42,37 @@ fn read(f: &mut File, at: u64, size: u64) -> std::io::Result<Vec<u8>> {
 }
 
 /// Copies the descriptions of a video into another one. A file laid out in another way is left as it is.
-pub fn carry(from: &Path, to: &Path) -> Result<()> {
-    let _ = try_carry(from, to);
-    Ok(())
+#[cfg(any(windows, test))]
+pub fn carry(from: &Path, to: &Path) {
+    let _ = carry_day(from, to);
+    let _ = carry_all(from, to);
 }
 
-fn try_carry(from: &Path, to: &Path) -> std::io::Result<bool> {
+/// The day alone, whatever the place of the description in the file: its size does not change.
+pub fn carry_day(from: &Path, to: &Path) -> std::io::Result<()> {
+    let of = |f: &mut File| -> std::io::Result<_> {
+        let end = f.metadata()?.len();
+        let moov = boxes(f, 0, end)?.into_iter().find(|b| &b.0 == b"moov").ok_or(std::io::ErrorKind::NotFound)?;
+        let general = boxes(f, moov.1 + 8, moov.1 + moov.2)?.into_iter().find(|b| &b.0 == b"mvhd").ok_or(std::io::ErrorKind::NotFound)?;
+        Ok((general.1, read(f, general.1, general.2)?))
+    };
+    let old = of(&mut File::open(from)?)?.1;
+    let mut f = File::options().read(true).write(true).open(to)?;
+    let (at, mut general) = of(&mut f)?;
+    date(&old, &mut general);
+    f.seek(SeekFrom::Start(at))?;
+    f.write_all(&general)
+}
+
+#[cfg(any(windows, test))]
+fn carry_all(from: &Path, to: &Path) -> std::io::Result<bool> {
     let mut old = File::open(from)?;
     let end = old.metadata()?.len();
     let Some(&(_, at, size)) = boxes(&mut old, 0, end)?.iter().find(|b| &b.0 == b"moov") else { return Ok(false) };
     let mut more = Vec::new();
-    let mut dates = None;
     for (kind, at, size) in boxes(&mut old, at + 8, at + size)? {
         match &kind {
             b"udta" | b"meta" => more.push((kind, read(&mut old, at, size)?)),
-            b"mvhd" => dates = Some(read(&mut old, at, size)?),
             _ => {}
         }
     }
@@ -72,11 +87,7 @@ fn try_carry(from: &Path, to: &Path) -> std::io::Result<bool> {
         if more.iter().any(|m| m.0 == kind) {
             continue;
         }
-        let mut b = whole[(start - at) as usize..][..size as usize].to_vec();
-        if let (b"mvhd", Some(d)) = (&kind, &dates) {
-            date(d, &mut b);
-        }
-        made.extend(b);
+        made.extend(&whole[(start - at) as usize..][..size as usize]);
     }
     more.iter().for_each(|m| made.extend(&m.1));
     let size = u32::try_from(made.len()).map_err(|_| std::io::ErrorKind::InvalidData)?;
@@ -123,12 +134,12 @@ mod tests {
         std::fs::write(&a, [part(b"moov", &[general(77), place.clone()].concat()), part(b"mdat", b"old")].concat()).unwrap();
         let start = [part(b"ftyp", b"isom"), part(b"mdat", b"new pictures")].concat();
         std::fs::write(&b, [start.clone(), part(b"moov", &[general(99), part(b"udta", b"nothing"), part(b"trak", b"1")].concat())].concat()).unwrap();
-        assert!(try_carry(&a, &b).unwrap());
+        carry(&a, &b);
         let want = [start, part(b"moov", &[general(77), part(b"trak", b"1"), place].concat())].concat();
         assert_eq!(std::fs::read(&b).unwrap(), want);
         // Pictures after the description: nothing is touched.
         let other = std::fs::read(&a).unwrap();
-        assert!(!try_carry(&b, &a).unwrap());
+        assert!(!carry_all(&b, &a).unwrap());
         assert_eq!(std::fs::read(&a).unwrap(), other);
         std::fs::remove_dir_all(d).unwrap();
     }
