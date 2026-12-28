@@ -21,7 +21,13 @@ function Serve($mode) {
     Start-Sleep 2
 }
 function Old { Get-Process Muunna -ErrorAction Ignore | Stop-Process -Force; Start-Sleep 1; Copy-Item dist\old.exe $app -Force }
-function Now { try { (Get-FileHash $app -ErrorAction Stop).Hash } catch { '' } }
+# Reads without standing in the way of the installer.
+function Now {
+    try {
+        $f = [IO.File]::Open($app, 'Open', 'Read', 'ReadWrite, Delete')
+        try { (Get-FileHash -InputStream $f).Hash } finally { $f.Dispose() }
+    } catch { '' }
+}
 function Again { Remove-Item "$folder\next.txt", "$folder\off.txt" -ErrorAction Ignore }
 function Press($name) {
     $e = Find $name

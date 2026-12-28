@@ -17,10 +17,11 @@ mod os {
     }
 
     /// The installer replaces the files once this process has ended. Asked for by the user, it shows
-    /// its progress; on its own, nothing.
+    /// its progress; on its own, nothing. Nothing of Muunna runs any more, so it has no program to close: an
+    /// antivirus that looks at a file for a moment must not stop it.
     pub fn install(file: &Path, dir: &Path, reopen: bool) -> std::io::Result<()> {
         Command::new(file)
-            .args([if reopen { "/SILENT" } else { "/VERYSILENT" }, "/SUPPRESSMSGBOXES", "/NORESTART", "/UPDATE=1"])
+            .args([if reopen { "/SILENT" } else { "/VERYSILENT" }, "/SUPPRESSMSGBOXES", "/NORESTART", "/NOCLOSEAPPLICATIONS", "/UPDATE=1"])
             .arg(format!("/REOPEN={}", i32::from(reopen)))
             .arg(format!("/LOG={}", dir.join("install.log").display()))
             .spawn()
