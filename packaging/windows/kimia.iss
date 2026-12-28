@@ -29,8 +29,8 @@ Name: "en"; MessagesFile: "compiler:Default.isl"
 Name: "fr"; MessagesFile: "compiler:Languages\French.isl"
 
 [CustomMessages]
-en.ShortMenu=Also add "Convert" to the short right-click menu (asks for an administrator)
-fr.ShortMenu=Ajouter aussi « Convertir » au menu court du clic droit (demande un administrateur)
+en.ShortMenu=Also add "Convert" to the short right-click menu (asks for an administrator, restarts File Explorer)
+fr.ShortMenu=Ajouter aussi « Convertir » au menu court du clic droit (demande un administrateur, relance l'Explorateur)
 
 [Files]
 Source: "..\..\dist\Kimia\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion

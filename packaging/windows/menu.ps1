@@ -18,3 +18,5 @@ Get-AppxPackage Kimia.Menu | Remove-AppxPackage
 Add-AppxPackage -Path "$Folder\KimiaMenu.msix" -ExternalLocation $Folder -AllowUnsigned
 Set-Content $mark '1'
 Start-Process "$Folder\Kimia.exe" '--register' -Wait
+# Explorer only reads the new entry when it starts. Windows opens it again by itself.
+Get-Process explorer -ErrorAction Ignore | Stop-Process -Force

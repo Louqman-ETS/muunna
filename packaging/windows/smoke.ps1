@@ -141,15 +141,11 @@ try {
     Check 'Windows loads the menu library' ($null -ne $object)
     Check 'no second entry in the full menu' (-not (Test-Path -LiteralPath $key))
     $before = @(Get-ChildItem $dir).Count
-    # Explorer reads the list of packages again after a moment, or in a new process.
-    $start = Get-Date
-    foreach ($try in 1..8) {
-        if ($try -eq 6) { "      restarting Explorer"; Get-Process explorer | Stop-Process -Force; Start-Sleep 5; Start-Process explorer.exe "`"$dir`""; Start-Sleep 5 }
-        Click 'guide.md' -right
-        if (Find 'Convertir' 2) { "      in the short menu after {0:N0} s" -f ((Get-Date) - $start).TotalSeconds; break }
-        [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
-        Start-Sleep 4
-    }
+    Check 'Explorer comes back' (WaitFor { Get-Process explorer -ErrorAction Ignore })
+    Start-Sleep 5
+    Start-Process explorer.exe "`"$dir`""
+    Start-Sleep 5
+    Click 'guide.md' -right
     Click 'Convertir'
     Shot 'menu-short'
     Click 'PDF'
