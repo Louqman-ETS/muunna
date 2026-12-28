@@ -78,6 +78,14 @@ fn every_document_pair_keeps_the_text() {
 }
 
 #[test]
+fn markdown_keeps_literal_asterisks_in_code() {
+    let d = Dir::new("stars");
+    let html = d.put("a.html", "<p><b>A<u>B</u></b> <code>12****34</code></p>");
+    let md = std::fs::read_to_string(d.run(&html, Format::Markdown).unwrap()).unwrap();
+    assert!(md.contains("**AB** `12****34`"), "{md}");
+}
+
+#[test]
 fn structure_survives_word_and_opendocument() {
     let d = Dir::new("structure");
     let md = d.put("guide.md", GUIDE);
