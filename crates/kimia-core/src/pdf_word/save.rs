@@ -331,11 +331,7 @@ impl Writer<'_> {
                     }
                     self.para(&e, "", out);
                 } else {
-                    for b in &c.blocks {
-                        if let Block::Para(p) = b {
-                            self.para(p, "", out);
-                        }
-                    }
+                    self.blocks(&c.blocks, "", "", out);
                 }
                 out.push_str("</w:tc>");
             }

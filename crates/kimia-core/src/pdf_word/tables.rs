@@ -389,11 +389,20 @@ pub fn fill(raw: Raw, mk: &mut Maker<'_>) -> Grid {
     };
     for (c, rows) in cells {
         let mut at = tops[c.y] + thick[c.y];
-        let mut blocks = mk.paras(blocks::lines(rows), (xs[c.x] + pad.0, xs[c.x + c.cols] - pad.1), &mut at);
+        let mut blocks = blocks::cell(rows, (xs[c.x] + pad.0, xs[c.x + c.cols] - pad.1), &mut at, mk);
         // Text a little too high for its row must not push the others down.
         let over = at - tops[c.y + c.rows];
         if over > 0.0 && let Some(Block::Para(p)) = blocks.first_mut() {
-            p.before = (p.before - over - 0.05).max(0.0);
+            let cut = p.before.min(over + 0.05);
+            p.before -= cut;
+            let over = over - cut;
+            // Lines closer than their font wants, when nothing else is left.
+            if over > 0.0 && blocks.len() == 1 && let Some(Block::Para(p)) = blocks.first_mut() {
+                let h = at - tops[c.y] - thick[c.y] - cut;
+                if let blocks::Pitch::Times(k) = p.pitch {
+                    p.pitch = blocks::Pitch::Times((k * (h - over) / h).max(0.6 * k));
+                }
+            }
         }
         out.cells.push(Cell { x: c.x, y: c.y, cols: c.cols, rows: c.rows, fill: c.fill, borders: c.borders, blocks });
     }

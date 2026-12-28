@@ -21,6 +21,8 @@ pub struct Letter {
     pub font: usize,
     pub color: [u8; 3],
     pub op: u32,
+    /// Written under a scanned page, to be searched and not seen.
+    pub hidden: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -179,7 +181,7 @@ impl<'a> hi::Device<'a> for Eye<'_> {
             },
             (hi::DrawMode::Stroke(s), Some((color, alpha))) if path.elements().len() <= 6 && alpha > 0.99 => {
                 let k = t.determinant().abs().sqrt();
-                let width = (s.line_width as f64 * k).max(0.1);
+                let width = (s.line_width as f64 * k).max(0.4);
                 let dashed = !s.dash_array.is_empty();
                 let mut found = Vec::new();
                 let (mut start, mut last) = (Point::ZERO, Point::ZERO);
@@ -308,7 +310,7 @@ impl<'a> hi::Device<'a> for Eye<'_> {
                 }
             };
             if self.page.contains(o) && self.clip().inflate(1.0, size).contains(o) {
-                out.push(Letter { text, x0: o.x, x1: end.x, y: o.y, size, font: id, color, op });
+                out.push(Letter { text, x0: o.x, x1: end.x, y: o.y, size, font: id, color: if hidden { [0; 3] } else { color }, op, hidden });
             }
         }
         match bad {
@@ -363,6 +365,36 @@ impl<'a> hi::Device<'a> for Eye<'_> {
     }
 }
 
+/// Character recognition guesses a size for every word: the lines of a text get the same one.
+fn even(v: &mut [Letter], font: usize) {
+    let mut count: HashMap<u32, usize> = HashMap::new();
+    let key = |s: f64| (s * 2.0).round() as u32;
+    // One size for each row, the middle one.
+    let mut order: Vec<usize> = (0..v.len()).collect();
+    order.sort_by(|a, b| v[*a].y.total_cmp(&v[*b].y));
+    let mut i = 0;
+    while i < order.len() {
+        let mut j = i + 1;
+        while j < order.len() && v[order[j]].y - v[order[j - 1]].y < 0.15 * v[order[i]].size {
+            j += 1;
+        }
+        let mut sizes: Vec<f64> = order[i..j].iter().map(|k| v[*k].size).collect();
+        sizes.sort_by(f64::total_cmp);
+        let size = sizes[sizes.len() / 2];
+        for k in &order[i..j] {
+            v[*k].size = size;
+            v[*k].font = font;
+            *count.entry(key(size)).or_default() += 1;
+        }
+        i = j;
+    }
+    // Then the usual sizes attract the ones around them.
+    let near = |k: u32| count.iter().filter(|(o, _)| o.abs_diff(k) as f64 <= 0.15 * k as f64).max_by_key(|(o, n)| (**n, **o)).map_or(k, |o| *o.0);
+    for l in v {
+        l.size = near(key(l.size)) as f64 / 2.0;
+    }
+}
+
 pub fn scan(file: &Pdf, cancelled: &(dyn Fn() -> bool + Sync)) -> Result<Book> {
     let mut book = Book::default();
     let meta = |b: &Option<Box<[u8]>>| {
@@ -405,9 +437,18 @@ pub fn scan(file: &Pdf, cancelled: &(dyn Fn() -> bool + Sync)) -> Result<Book> {
                 sheet.links.push((r, Arc::from(text::decode(u.as_ref()).as_str())));
             }
         }
-        if sheet.glyphs.len() > 100 {
+        let hidden = sheet.glyphs.iter().filter(|g| g.hidden).count();
+        if hidden * 2 > sheet.glyphs.len() && hidden > 60 {
             // A scan that already went through character recognition: the text replaces the picture.
-            sheet.pics.retain(|p| p.r.area() < 0.8 * area.area());
+            sheet.pics.retain(|p| p.r.area() < 0.7 * area.area());
+            let font = FontInfo { serif: true, ..Default::default() };
+            let id = book.fonts.iter().position(|f| *f == font).unwrap_or_else(|| {
+                book.fonts.push(font);
+                book.fonts.len() - 1
+            });
+            even(&mut sheet.glyphs, id);
+        } else {
+            sheet.glyphs.retain(|g| !g.hidden);
         }
         // White laid on white paper.
         let first = |r: Rect, op: u32, s: &Sheet| {

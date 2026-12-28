@@ -252,7 +252,7 @@ pub fn rows(letters: &[Letter]) -> Vec<Vec<Seg>> {
             }
             let near = || r.iter().any(|o| (c.x0 - o.x1).abs() < 0.4 * o.size.max(c.size) || (o.x0 - c.x1).abs() < 0.4 * o.size.max(c.size));
             let small = c.size.min(*size) < 0.85 * c.size.max(*size);
-            (small && d < 0.55 * c.size.max(*size) && near()) || (d < 0.3 * c.size.min(*size) && near())
+            (small && d < 0.55 * c.size.max(*size) && near() && !r.iter().any(|o| c.x1.min(o.x1) - c.x0.max(o.x0) > 0.4 * (c.x1 - c.x0))) || (d < 0.3 * c.size.min(*size) && near())
         });
         match hit {
             Some(r) => {
@@ -276,6 +276,9 @@ pub fn rows(letters: &[Letter]) -> Vec<Vec<Seg>> {
                 continue;
             }
             let near = |c: &Letter| b.0.iter().any(|o| (c.x0 - o.x1).abs() < 0.45 * o.size || (o.x0 - c.x1).abs() < 0.45 * o.size);
+            if a.0.iter().any(|c| b.0.iter().any(|o| c.x1.min(o.x1) - c.x0.max(o.x0) > 0.4 * (c.x1 - c.x0))) {
+                continue;
+            }
             // Every group of letters touches a letter of the row.
             let mut v: Vec<&Letter> = a.0.iter().collect();
             v.sort_by(|a, b| a.x0.total_cmp(&b.x0));
@@ -294,8 +297,8 @@ pub fn rows(letters: &[Letter]) -> Vec<Vec<Seg>> {
         row.dedup_by(|a, b| a.text == b.text && (a.x0 - b.x0).abs() < 0.12 * a.size && (a.y - b.y).abs() < 0.12 * a.size);
         let mut gaps: Vec<f64> = row.windows(2).map(|w| (w[1].x0 - w[0].x1) / w[1].size.max(w[0].size)).filter(|g| *g > 0.16).collect();
         gaps.sort_by(f64::total_cmp);
-        let usual = gaps.get(gaps.len() / 2).copied().unwrap_or(0.0);
-        let far = if gaps.len() >= 3 { 0.75f64.max(2.1 * usual) } else { 1.15 };
+        let usual = gaps.get(gaps.len() / 4).copied().unwrap_or(0.0);
+        let far = if gaps.len() >= 3 { (2.1 * usual).clamp(0.75, 1.9) } else { 0.85 };
         let mine: Vec<&&Letter> = blanks.iter().filter(|b| (b.y - y).abs() < 0.3 * size).collect();
         let mut segs = Vec::new();
         let mut cur: Vec<Letter> = Vec::new();
@@ -609,7 +612,30 @@ impl Maker<'_> {
     }
 
     /// Paragraphs for the lines of a column, from the height `cursor` down.
-    pub fn paras(&mut self, lines: Vec<Line>, col: (f64, f64), cursor: &mut f64) -> Vec<Block> {
+    pub fn paras(&mut self, mut lines: Vec<Line>, col: (f64, f64), cursor: &mut f64) -> Vec<Block> {
+        // Few words stretched over a narrow column are one piece, not two.
+        let edge = lines.iter().map(|l| l.x1).fold(f64::MIN, f64::max);
+        for i in 0..lines.len() {
+            let l = &lines[i];
+            if l.segs.len() < 2 || (l.x1 - edge).abs() > 1.0 {
+                continue;
+            }
+            let mut gaps: Vec<f64> = l.segs.windows(2).map(|w| w[1].x0 - w[0].x1).collect();
+            gaps.extend(l.segs.iter().flat_map(|s| &s.letters).filter(|c| c.text == " ").map(|c| c.x1 - c.x0));
+            let (a, b) = gaps.iter().fold((f64::MAX, 0f64), |(a, b), g| (a.min(*g), b.max(*g)));
+            let like = |j: Option<usize>| j.and_then(|j| lines.get(j)).is_some_and(|o| o.segs.len() == 1 && (o.x0 - l.x0).abs() < 1.0 && (o.y - l.y).abs() < 1.8 * l.size);
+            if b > 1.25 * a || b > 3.0 * l.size || !(like(i.checked_sub(1)) || like(Some(i + 1))) {
+                continue;
+            }
+            let mut all: Vec<Letter> = Vec::new();
+            for s in &l.segs {
+                if let Some(p) = all.last() {
+                    all.push(Letter { text: " ".into(), x0: p.x1, x1: s.x0, ..p.clone() });
+                }
+                all.extend(s.letters.iter().cloned());
+            }
+            lines[i] = Line::new(vec![Seg::new(all)]);
+        }
         let groups = self.group(lines, col);
         groups.into_iter().map(|g| Block::Para(self.para(g, col, cursor))).collect()
     }
@@ -680,8 +706,8 @@ impl Maker<'_> {
                 count += 1;
             }
         }
-        let odd = count > 0 && !(0.8..1.2).contains(&(wide / count as f64));
-        let mut fit: HashMap<(usize, u32), (f64, f64, usize)> = HashMap::new();
+        let odd = count > 0 && !(0.5..1.8).contains(&(wide / count as f64));
+        let mut fit: HashMap<(usize, u32), (f64, f64, usize, f64)> = HashMap::new();
         for (i, l) in g.lines.iter().enumerate() {
             for (s, seg) in l.segs.iter().enumerate() {
                 let start = if i == 0 && s == 0 { skip.map_or(0, |n| (n + 1).min(seg.letters.len())) } else { 0 };
@@ -704,6 +730,7 @@ impl Maker<'_> {
                         e.0 += act;
                         e.1 += nat;
                         e.2 += text.chars().count().saturating_sub(1);
+                        e.3 += seg.letters[a..b].windows(2).filter(|w| w[0].text != " " && w[1].text != " ").map(|w| w[1].x0 - w[0].x1).sum::<f64>();
                     }
                     a = b;
                 }
@@ -711,24 +738,51 @@ impl Maker<'_> {
         }
         let shape: HashMap<(usize, u32), (u32, i32)> = fit
             .into_iter()
-            .map(|(k, (act, nat, n))| {
+            .map(|(k, (act, nat, n, apart))| {
                 let size = k.1 as f64 / 2.0;
                 let r = act / nat.max(0.1);
                 if n < 2 || (r - 1.0).abs() < 0.0035 || !(0.4..2.5).contains(&r) || (act - nat).abs() < 0.25 {
                     return (k, (100, 0));
                 }
                 let step = (act - nat) / n as f64;
-                if step.abs() < 0.03 * size || r > 1.25 {
+                if step.abs() < 0.03 * size {
                     return (k, (100, (step * 20.0).round() as i32));
                 }
-                let p = (r * 100.0).round();
+                // Letters set apart keep their shape; wider letters are stretched.
+                let apart = if apart / n as f64 > 0.03 * size { apart } else { 0.0 };
+                let p = ((act - apart) / nat * 100.0).round().clamp(50.0, 200.0);
+                if (p - 100.0).abs() < 3.0 {
+                    return (k, (100, (step * 20.0).round() as i32));
+                }
                 (k, (p as u32, ((act - nat * p / 100.0) / n as f64 * 20.0).round() as i32))
             })
             .collect();
-        for r in runs.iter_mut().flatten().flatten() {
-            if r.1.shift == 0 && let Some((p, s)) = shape.get(&(r.3, (r.2 * 2.0).round() as u32)) {
-                r.1.scale = *p;
-                r.1.spacing = *s;
+        for (i, line) in runs.iter_mut().enumerate() {
+            let gone = g.lines[i].segs.len() - line.len();
+            for (j, seg) in line.iter_mut().enumerate() {
+                for r in seg.iter_mut() {
+                    if r.1.shift == 0 && let Some((p, s)) = shape.get(&(r.3, (r.2 * 2.0).round() as u32)) {
+                        r.1.scale = *p;
+                        r.1.spacing = *s;
+                    }
+                }
+                // Another font never has all the same widths: each line gets its own correction.
+                if both || rtl || (i == 0 && j == 0 && skip.is_some()) {
+                    continue;
+                }
+                let s = &g.lines[i].segs[j + gone];
+                let (mut have, mut n) = (0.0, 0);
+                for r in seg.iter() {
+                    let k = r.0.chars().count();
+                    let size = if r.1.shift > 0 { r.2 } else { r.1.size as f64 / 2.0 };
+                    have += self.width(&r.0, &r.1, size) * r.1.scale as f64 / 100.0 + k as f64 * r.1.spacing as f64 / 20.0;
+                    n += k;
+                }
+                let more = s.x1 - s.x0 - have;
+                if n > 3 && more.abs() > 1.2 && more.abs() < 0.3 * have {
+                    let step = (more / n as f64 * 20.0).round() as i32;
+                    seg.iter_mut().for_each(|r| r.1.spacing += step);
+                }
             }
         }
 
@@ -953,7 +1007,7 @@ impl Maker<'_> {
                         done = true;
                     }
                 }
-            } else {
+            } else if y0 + down - *cursor > 0.75 * h {
                 let room = y0 + down - *cursor;
                 // Lines closer than their font wants.
                 let k = if room < h - 0.05 && room > 0.75 * h { room / h } else { 1.0 };
@@ -965,7 +1019,7 @@ impl Maker<'_> {
         }
         if !done {
             let size = main.size as f64 / 2.0;
-            let p = if n > 1 { (y1 - y0) / (n - 1) as f64 } else { (1.2 * size).min(((y0 - *cursor) / 0.8).max(0.9 * size)) };
+            let p = if n > 1 { (y1 - y0) / (n - 1) as f64 } else { (1.2 * size).min(((y0 - *cursor) / 0.8).max(0.6 * size)) };
             pitch = Pitch::Exact(p);
             top = y0 - 0.8 * p;
             bottom = y1 + 0.2 * p;
@@ -1142,7 +1196,7 @@ fn gutter(v: &[Node], within: (f64, f64)) -> Option<(f64, f64)> {
                 lines.iter().enumerate().any(|(i, a)| {
                     lines[i + 1..].iter().take(3).any(|b| {
                         let d = (b.y - a.y).abs();
-                        d > 0.15 * a.size.min(b.size) && d < 0.7 * a.size.max(b.size) && ((a.x1 <= cut && b.x0 >= cut) || (b.x1 <= cut && a.x0 >= cut))
+                        d > 0.15 * a.size.min(b.size) && d < 0.9 * a.size.max(b.size) && ((a.x1 <= cut && b.x0 >= cut) || (b.x1 <= cut && a.x0 >= cut))
                     })
                 })
             };
@@ -1185,6 +1239,18 @@ fn split_at(v: Vec<Node>, cut: f64) -> (Vec<Node>, Vec<Node>) {
 
 type Cols = Vec<(f64, f64, Vec<Node>)>;
 
+/// Every column inside a column.
+fn strips(v: Vec<Node>, within: (f64, f64), out: &mut Cols, depth: usize) {
+    match gutter(&v, within) {
+        Some((a, b)) if depth < 12 => {
+            let (l, r) = split_at(v, (a + b) / 2.0);
+            strips(l, (within.0, a), out, depth + 1);
+            strips(r, (b, within.1), out, depth + 1);
+        }
+        _ => out.push((within.0, within.1, v)),
+    }
+}
+
 /// Cuts a page in bands, each with its columns.
 fn bands(mut v: Vec<Node>, within: (f64, f64), out: &mut Vec<Cols>, depth: usize) {
     if v.is_empty() {
@@ -1195,17 +1261,8 @@ fn bands(mut v: Vec<Node>, within: (f64, f64), out: &mut Vec<Cols>, depth: usize
         if let Some((a, b)) = gutter(&v, within) {
             let (l, r) = split_at(v, (a + b) / 2.0);
             let mut cols: Cols = Vec::new();
-            for (part, w) in [(l, (within.0, a)), (r, (b, within.1))] {
-                // More columns inside.
-                match gutter(&part, w) {
-                    Some((c, d)) => {
-                        let (l, r) = split_at(part, (c + d) / 2.0);
-                        cols.push((w.0, c, l));
-                        cols.push((d, w.1, r));
-                    }
-                    None => cols.push((w.0, w.1, part)),
-                }
-            }
+            strips(l, (within.0, a), &mut cols, 0);
+            strips(r, (b, within.1), &mut cols, 0);
             out.push(cols);
             return;
         }
@@ -1548,15 +1605,15 @@ fn page(sheet: &Sheet, p: &mut Prep, run: (usize, usize), edge: (f64, f64), font
             .collect::<Vec<_>>()
     };
     if !heads.is_empty() {
-        let lines = to_line(&heads);
-        let start = (lines[0].y - lines[0].size * 1.15).max(0.0);
+        let first = to_line(&heads);
+        let start = (first[0].y - first[0].size * 1.15).max(0.0);
         let mut cursor = start;
-        out.head = Head { key: key(&heads), blocks: mk.paras(lines, edge, &mut cursor), distance: start };
+        out.head = Head { key: key(&heads), blocks: cell(heads.clone(), edge, &mut cursor, &mut mk), distance: start };
     }
     if !feet.is_empty() {
-        let lines = to_line(&feet);
-        let mut cursor = lines[0].y - lines[0].size * 1.15;
-        out.foot = Head { key: key(&feet), blocks: mk.paras(lines, edge, &mut cursor), distance: (sheet.h - cursor).max(0.0) };
+        let first = to_line(&feet);
+        let mut cursor = first[0].y - first[0].size * 1.15;
+        out.foot = Head { key: key(&feet), blocks: cell(feet.clone(), edge, &mut cursor, &mut mk), distance: (sheet.h - cursor).max(0.0) };
     }
     mk.number = None;
 
@@ -1609,6 +1666,16 @@ fn page(sheet: &Sheet, p: &mut Prep, run: (usize, usize), edge: (f64, f64), font
     for cols in cuts {
         let mut band = Band::default();
         let n = cols.len();
+        let short = |c: &(f64, f64, Vec<Node>)| c.2.iter().filter(|n| matches!(n, Node::Line(_))).count() < 9 && !c.2.iter().any(|n| matches!(n, Node::Table(_)));
+        if n > 1 && (n > 4 || cols.iter().all(short)) {
+            // A few lines side by side: a table without lines rather than columns of text.
+            if out.bands.last().is_none_or(|b| b.cols.len() > 1) {
+                out.bands.push(Band { cols: vec![edge], blocks: Vec::new() });
+            }
+            let last = out.bands.last_mut().unwrap();
+            columns(cols, edge, &mut cursor, &mut mk, &mut last.blocks);
+            continue;
+        }
         if n > 1 && let Some(last) = out.bands.last_mut() {
             // The columns start together, under the text above.
             let first = cols.iter().map(|c| tops(&c.2)).fold(f64::MAX, f64::min);
@@ -1648,8 +1715,10 @@ fn page(sheet: &Sheet, p: &mut Prep, run: (usize, usize), edge: (f64, f64), font
             flow(list, (x0, x1), &mut at, &mut mk, &mut band.blocks);
             cursor = if c == 0 { at } else { cursor.max(at) };
         }
-        debug_assert_eq!(n, band.cols.len());
-        out.bands.push(band);
+        match out.bands.last_mut() {
+            Some(b) if n == 1 && b.cols.len() == 1 => b.blocks.append(&mut band.blocks),
+            _ => out.bands.push(band),
+        }
     }
     if out.bands.is_empty() {
         out.bands.push(Band { cols: vec![edge], blocks: Vec::new() });
@@ -1747,6 +1816,49 @@ fn flow(list: Vec<Node>, col: (f64, f64), at: &mut f64, mk: &mut Maker<'_>, out:
     out.extend(mk.paras(lines, col, at));
 }
 
-pub fn lines(rows: Vec<Vec<Seg>>) -> Vec<Line> {
-    rows.into_iter().filter(|r| !r.is_empty()).map(Line::new).collect()
+/// The content of a cell. Columns inside it become a table without lines.
+pub fn cell(rows: Vec<Vec<Seg>>, col: (f64, f64), at: &mut f64, mk: &mut Maker<'_>) -> Vec<Block> {
+    let nodes: Vec<Node> = rows.into_iter().filter(|r| !r.is_empty()).map(|r| Node::Line(Line::new(r))).collect();
+    let mut cuts = Vec::new();
+    bands(nodes, col, &mut cuts, 0);
+    let mut out = Vec::new();
+    for cols in cuts {
+        if cols.len() == 1 {
+            for (a, b, list) in cols {
+                flow(list, (a, b), at, mk, &mut out);
+            }
+        } else {
+            columns(cols, col, at, mk, &mut out);
+        }
+    }
+    out
+}
+
+/// Columns as a table without lines.
+fn columns(cols: Cols, col: (f64, f64), at: &mut f64, mk: &mut Maker<'_>, out: &mut Vec<Block>) {
+    let top = cols.iter().map(|c| tops(&c.2)).fold(f64::MAX, f64::min).max(*at);
+    let gap = top - *at;
+    match out.last_mut() {
+        Some(Block::Para(q)) => q.after += gap,
+        Some(_) => out.push(Block::Para(spacer(gap))),
+        None if gap > 0.7 => out.push(Block::Para(spacer(gap))),
+        None => {}
+    }
+    *at += gap;
+    let start = *at;
+    let mut grid = Grid { x: cols[0].0 - col.0, y: start, ..Default::default() };
+    let n = cols.len();
+    let edges: Vec<f64> = cols.iter().map(|c| c.0).chain([cols[n - 1].1]).collect();
+    let mut end = start;
+    for (i, (a, _, list)) in cols.into_iter().enumerate() {
+        let mut y = start;
+        let mut blocks = Vec::new();
+        flow(list, (a, edges[i + 1]), &mut y, mk, &mut blocks);
+        end = end.max(y);
+        grid.widths.push(edges[i + 1] - a);
+        grid.cells.push(tables::Cell { x: i, y: 0, cols: 1, rows: 1, blocks, ..Default::default() });
+    }
+    grid.heights.push(end - start);
+    *at = end;
+    out.push(Block::Table(grid));
 }
