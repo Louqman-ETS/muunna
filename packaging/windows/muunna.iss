@@ -85,9 +85,13 @@ begin
     Exit;
   Folder := OldFile('');
   Exec(RemoveQuotes(Command), '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART', '', SW_HIDE, ewWaitUntilTerminated, Code);
-  // What Explorer still held a moment ago.
-  if (Folder <> '') and (Pos('kimia', Lowercase(Folder)) > 0) then
-    DelTree(Folder, True, True, True);
+  // Files in use stay behind while the old app closes: tried again for ten seconds.
+  if (Folder = '') or (Pos('kimia', Lowercase(Folder)) = 0) then
+    Exit;
+  for Code := 1 to 20 do begin
+    if DirExists(Folder) and not DelTree(Folder, True, True, True) then
+      Sleep(500);
+  end;
 end;
 
 function Update: Boolean;
