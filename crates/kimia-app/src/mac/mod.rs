@@ -3,7 +3,7 @@
 mod window;
 
 use crate::Start;
-use kimia_app::{model, text};
+use kimia_app::{model, text, update};
 use kimia_core::Format;
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
@@ -29,7 +29,7 @@ pub fn main(start: Start) {
             return;
         }
         // The Finder menu is an extension turned on in System Settings, not something to install.
-        Start::Menu(_) | Start::ShortMenu(_) => return,
+        Start::Menu(_) | Start::ShortMenu(_) | Start::Refresh | Start::Update => return,
         Start::Window(f) => f,
     };
     let delegate = Delegate::new(files, mtm);
@@ -85,6 +85,8 @@ pub struct Ivars {
     /// Conversions started from the Finder and not finished yet.
     quiet: Cell<usize>,
     asked: Cell<bool>,
+    /// Held while the window is open.
+    busy: Cell<Option<update::Busy>>,
 }
 
 define_class!(
@@ -135,6 +137,16 @@ define_class!(
         fn quit_with_window(&self, _: &NSApplication) -> bool {
             self.ivars().quiet.get() == 0
         }
+
+        #[unsafe(method(applicationWillTerminate:))]
+        fn will_terminate(&self, _: &NSNotification) {
+            if self.ivars().window.get().is_some() {
+                drop(self.ivars().busy.take());
+                update::leave(window::reopen());
+            } else {
+                update::start_background();
+            }
+        }
     }
 
     impl Delegate {
@@ -154,6 +166,7 @@ impl Delegate {
             window: OnceCell::new(),
             quiet: Cell::new(0),
             asked: Cell::new(false),
+            busy: Cell::new(None),
         });
         // SAFETY: the signature of `init` is right.
         unsafe { msg_send![super(this), init] }
@@ -164,7 +177,10 @@ impl Delegate {
         let app = NSApplication::sharedApplication(mtm);
         // The app only takes a place in the Dock once it has something to show.
         app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
-        let w = self.ivars().window.get_or_init(|| Window::new(mtm));
+        let w = self.ivars().window.get_or_init(|| {
+            self.ivars().busy.set(Some(update::busy()));
+            Window::new(mtm)
+        });
         w.add(files);
         w.present();
         to_front(&app);
@@ -175,7 +191,9 @@ impl Delegate {
         iv.asked.set(true);
         iv.quiet.set(iv.quiet.get() + 1);
         std::thread::spawn(move || {
+            let busy = update::busy();
             let failed = model::convert_quietly(&files, to);
+            drop(busy);
             dispatch2::DispatchQueue::main().exec_async(move || {
                 let mtm = MainThreadMarker::new().expect("main queue");
                 if !failed.is_empty() {
@@ -216,11 +234,20 @@ fn main_menu(mtm: MainThreadMarker) -> Retained<NSMenu> {
     };
     add("Kimia", &[
         Some((text::menu_about(), sel!(orderFrontStandardAboutPanel:), "")),
+        Some((text::updates_menu(), sel!(updates:), "")),
         None,
         Some((text::menu_hide(), sel!(hide:), "h")),
         Some((text::menu_quit(), sel!(terminate:), "q")),
     ]);
     add(text::menu_file(), &[Some((text::choose_files(), sel!(pickFiles:), "o")), None, Some((text::menu_close(), sel!(performClose:), "w"))]);
+    add(text::menu_edit(), &[
+        Some((text::menu_undo(), sel!(undo:), "z")),
+        None,
+        Some((text::menu_cut(), sel!(cut:), "x")),
+        Some((text::menu_copy(), sel!(copy:), "c")),
+        Some((text::menu_paste(), sel!(paste:), "v")),
+        Some((text::menu_select_all(), sel!(selectAll:), "a")),
+    ]);
     add(text::menu_window(), &[Some((text::menu_minimize(), sel!(performMiniaturize:), "m"))]);
     bar
 }

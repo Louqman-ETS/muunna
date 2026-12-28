@@ -14,6 +14,12 @@ pub fn error(title: &str, message: &str) {
     }
 }
 
+/// Opens an address or a file with the program chosen by the user.
+pub fn launch(what: &std::ffi::OsStr) {
+    // SAFETY: the string outlives the call.
+    unsafe { ShellExecuteW(None, windows::core::w!("open"), &HSTRING::from(what), None, None, SW_SHOWNORMAL) };
+}
+
 /// The window to attach dialogs to.
 pub fn owner() -> isize {
     // SAFETY: no preconditions.

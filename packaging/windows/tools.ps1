@@ -1,0 +1,54 @@
+﻿# What the scripts that try the app have in common.
+$bad = 0
+function Check($name, $ok) { if ($ok) { "PASS  $name" } else { "FAIL  $name"; $script:bad++ } }
+function WaitFor([scriptblock]$what, $seconds = 20) {
+    $end = (Get-Date).AddSeconds($seconds)
+    while ((Get-Date) -lt $end) { if (& $what) { return $true }; Start-Sleep -Milliseconds 200 }
+    $false
+}
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing, UIAutomationClient, UIAutomationTypes
+. "$PSScriptRoot\consoles.ps1"
+function Quiet($name, $seconds, [scriptblock]$what) {
+    $seen = Watch $seconds $what
+    Check "no terminal: $name $($seen -join ' ; ')" ($seen.Count -eq 0)
+}
+New-Item -ItemType Directory dist\shots -Force | Out-Null
+$shots = (Resolve-Path dist\shots).Path
+function Shot($name) {
+    $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+    $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+    $g = [System.Drawing.Graphics]::FromImage($i)
+    try { $g.CopyFromScreen(0, 0, 0, 0, $b.Size); $i.Save("$shots\$name.png") } catch { "no picture: $_"; return }
+    if ($env:SHOTS_IN_LOG) {
+        $m = New-Object System.IO.MemoryStream
+        $i.Save($m, [System.Drawing.Imaging.ImageFormat]::Jpeg)
+        "SHOT $name " + [Convert]::ToBase64String($m.ToArray())
+    }
+}
+Add-Type @'
+using System; using System.Runtime.InteropServices;
+public static class Mouse {
+    [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] static extern void mouse_event(uint f, uint x, uint y, uint d, UIntPtr e);
+    public static void Click(int x, int y, bool right) {
+        SetCursorPos(x, y); System.Threading.Thread.Sleep(300);
+        mouse_event(right ? 8u : 2u, 0, 0, 0, UIntPtr.Zero); mouse_event(right ? 16u : 4u, 0, 0, 0, UIntPtr.Zero);
+    }
+}
+'@
+function Find($name, $seconds = 8) {
+    $test = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::NameProperty), $name
+    $end = (Get-Date).AddSeconds($seconds)
+    while ((Get-Date) -lt $end) {
+        $e = [Windows.Automation.AutomationElement]::RootElement.FindFirst('Descendants', $test)
+        if ($e -and -not $e.Current.BoundingRectangle.IsEmpty) { return $e }
+        Start-Sleep -Milliseconds 300
+    }
+}
+function Click($name, [switch]$right) {
+    $e = Find $name
+    if (-not $e) { "      not on screen: $name"; return }
+    $r = $e.Current.BoundingRectangle
+    [Mouse]::Click($r.X + [Math]::Min(40, $r.Width / 2), $r.Y + $r.Height / 2, $right)
+    Start-Sleep 2
+}

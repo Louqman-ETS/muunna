@@ -6,7 +6,7 @@ mod short;
 mod window;
 
 use crate::Start;
-use kimia_app::{inbox, model, text};
+use kimia_app::{inbox, model, text, update};
 use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HANDLE};
 use windows::Win32::Globalization::GetUserDefaultLocaleName;
 use windows::Win32::System::Threading::{CreateEventW, CreateMutexW, INFINITE, SetEvent, WaitForSingleObject};
@@ -41,7 +41,10 @@ pub fn main(start: Start) {
     text::set_language(&String::from_utf16_lossy(&name[..(n.max(1) - 1) as usize]));
     match start {
         Start::Quiet(to, files) => {
+            let busy = update::busy();
             let failed = model::convert_quietly(&files, to);
+            drop(busy);
+            update::start_background();
             if !failed.is_empty() {
                 let lines: Vec<String> = failed
                     .iter()
@@ -56,6 +59,9 @@ pub fn main(start: Start) {
             let r = if on { menu::register() } else { menu::unregister() };
             std::process::exit(i32::from(r.is_err()));
         }
+        // The switch of the window may be off: then it stays off.
+        Start::Refresh => std::process::exit(i32::from(menu::registered() && menu::register().is_err())),
+        Start::Update => {}
         Start::ShortMenu(on) => std::process::exit(short::main(on)),
         Start::Window(files) => {
             // One window for all: later starts pass their files to it.
@@ -66,7 +72,10 @@ pub fn main(start: Start) {
                 Bell::new().ring();
             }
             if first {
-                window::run();
+                let busy = update::busy();
+                let reopen = window::run();
+                drop(busy);
+                update::leave(reopen);
             }
         }
     }

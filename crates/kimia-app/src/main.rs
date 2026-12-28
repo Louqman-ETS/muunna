@@ -17,6 +17,11 @@ enum Start {
     /// `Kimia --register` and `--unregister`: right-click menu of File Explorer.
     #[cfg_attr(not(windows), allow(dead_code))]
     Menu(bool),
+    /// `Kimia --refresh`: after an update, brings the menu up to date if it is wanted.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    Refresh,
+    /// `Kimia --update`: looks for a new version, without any window.
+    Update,
     /// `Kimia --short-menu` and `--no-short-menu`: short right-click menu of Windows 11.
     #[cfg_attr(not(windows), allow(dead_code))]
     ShortMenu(bool),
@@ -32,6 +37,8 @@ fn parse() -> Option<Start> {
             Some(Start::Quiet(to, args.map(PathBuf::from).collect()))
         }
         "--register" => Some(Start::Menu(true)),
+        "--refresh" => Some(Start::Refresh),
+        "--update" => Some(Start::Update),
         "--unregister" => Some(Start::Menu(false)),
         "--short-menu" => Some(Start::ShortMenu(true)),
         "--no-short-menu" => Some(Start::ShortMenu(false)),
@@ -41,6 +48,9 @@ fn parse() -> Option<Start> {
 
 fn main() {
     let Some(start) = parse() else { std::process::exit(2) };
+    if matches!(start, Start::Update) {
+        return kimia_app::update::background();
+    }
     #[cfg(windows)]
     win::main(start);
     #[cfg(target_os = "macos")]
@@ -56,7 +66,7 @@ fn main() {
                 }
                 std::process::exit(i32::from(!failed.is_empty()));
             }
-            Start::Window(_) | Start::Menu(_) | Start::ShortMenu(_) => {
+            Start::Window(_) | Start::Menu(_) | Start::ShortMenu(_) | Start::Refresh | Start::Update => {
                 eprintln!("The Kimia window exists on macOS and Windows. Use the `kimia` command here.");
                 std::process::exit(2);
             }

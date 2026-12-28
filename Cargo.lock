@@ -1873,7 +1873,7 @@ dependencies = [
 
 [[package]]
 name = "kimia-app"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "block2",
  "dispatch2",
@@ -1883,6 +1883,8 @@ dependencies = [
  "objc2-finder-sync",
  "objc2-foundation",
  "rayon",
+ "serde_json",
+ "sha2",
  "windows",
  "windows-reactor",
  "windows-reactor-setup",
@@ -1891,7 +1893,7 @@ dependencies = [
 
 [[package]]
 name = "kimia-cli"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "kimia-core",
  "rayon",
@@ -1899,7 +1901,7 @@ dependencies = [
 
 [[package]]
 name = "kimia-core"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "calamine",
  "csv",
@@ -1935,7 +1937,7 @@ dependencies = [
 
 [[package]]
 name = "kimia-finder"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "kimia-app",
  "kimia-core",
@@ -1947,7 +1949,7 @@ dependencies = [
 
 [[package]]
 name = "kimia-shell"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "kimia-app",
  "kimia-core",

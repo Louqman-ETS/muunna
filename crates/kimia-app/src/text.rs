@@ -1,5 +1,6 @@
 //! Texts of the interface, in French and English.
 
+use crate::update::{State, Trouble};
 use kimia_core::{Error, Format};
 use std::sync::OnceLock;
 
@@ -26,7 +27,7 @@ texts! {
     convert = "Convertir", "Convert";
     convert_to = "Convertir en", "Convert to";
     drop_here = "Déposer des fichiers ici", "Drop files here";
-    drop_hint = "Tout se passe sur cet ordinateur, sans Internet.", "Everything stays on this computer, offline.";
+    drop_hint = "Les conversions se font sur cet ordinateur, sans Internet.", "Files are converted on this computer, offline.";
     choose_files = "Choisir des fichiers…", "Choose files…";
     add_files = "Ajouter…", "Add…";
     clear = "Tout retirer", "Remove all";
@@ -54,6 +55,26 @@ texts! {
     menu_minimize = "Placer dans le Dock", "Minimize";
     allow_right_click = "Ajouter « Convertir » au clic droit du Finder…", "Add “Convert” to the Finder right-click menu…";
     short_menu_failed = "« Convertir » n’a pas pu être ajouté au menu court", "“Convert” could not be added to the short menu";
+    menu_undo = "Annuler", "Undo";
+    menu_cut = "Couper", "Cut";
+    menu_copy = "Copier", "Copy";
+    menu_paste = "Coller", "Paste";
+    menu_select_all = "Tout sélectionner", "Select all";
+    updates = "Mises à jour automatiques", "Automatic updates";
+    updates_menu = "Mises à jour automatiques…", "Automatic updates…";
+    updates_why = "Kimia vient d’un dépôt GitHub privé : il lui faut une clé pour y lire les nouvelles versions.", "Kimia comes from a private GitHub repository: it needs a key to read the new versions there.";
+    updates_step1 = "1. Créer la clé sur GitHub : choisir « Only select repositories », cocher « kimia », puis valider en bas de la page.", "1. Create the key on GitHub: choose “Only select repositories”, tick “kimia”, then confirm at the bottom of the page.";
+    updates_step2 = "2. Copier la clé et la coller ici. Elle reste dans le coffre de l’ordinateur et ne peut que lire ce dépôt.", "2. Copy the key and paste it here. It stays in the vault of this computer and can only read this repository.";
+    make_key = "Créer la clé…", "Create the key…";
+    key = "Clé", "Key";
+    turn_on = "Activer", "Turn on";
+    turn_off = "Désactiver", "Turn off";
+    check_now = "Vérifier maintenant", "Check now";
+    checking = "Vérification…", "Checking…";
+    back = "Retour", "Back";
+    restart = "Redémarrer", "Restart";
+    open_file = "Ouvrir", "Open";
+    updates_refused = "GitHub n’accepte plus la clé : il en faut une nouvelle.", "GitHub no longer accepts the key: a new one is needed.";
     right_click = "« Convertir » au clic droit", "“Convert” in the right-click menu";
 }
 
@@ -113,5 +134,36 @@ pub fn explain(e: &Error) -> String {
         Error::MissingTool(t) => format!("Il faut installer {t} pour cette conversion"),
         Error::Cancelled => "Annulé".into(),
         Error::Other(s) => s.clone(),
+    }
+}
+
+/// One line on the updates.
+pub fn update_state(s: &State) -> String {
+    let v = crate::update::VERSION;
+    match (s, fr()) {
+        (State::Off, true) => format!("Désactivées. Version {v}."),
+        (State::Off, false) => format!("Off. Version {v}."),
+        (State::UpToDate, true) => format!("Activées. La version {v} est à jour."),
+        (State::UpToDate, false) => format!("On. Version {v} is up to date."),
+        (State::Ready(n), true) => format!("Kimia {n} est prête : elle s’installera à la fermeture."),
+        (State::Ready(n), false) => format!("Kimia {n} is ready: it will be installed when you quit."),
+        (State::ByHand(n, _), true) => format!("Kimia {n} est là, mais ne peut pas s’installer seule."),
+        (State::ByHand(n, _), false) => format!("Kimia {n} is here, but cannot install itself."),
+        (State::Refused, _) => updates_refused().into(),
+    }
+}
+
+pub fn update_trouble(t: &Trouble) -> String {
+    match (t, fr()) {
+        (Trouble::Key, true) => "GitHub ne reconnaît pas cette clé.".into(),
+        (Trouble::Key, false) => "GitHub does not know this key.".into(),
+        (Trouble::Repository, true) => "Cette clé n’ouvre pas le dépôt « kimia » : le cocher en créant la clé.".into(),
+        (Trouble::Repository, false) => "This key does not open the “kimia” repository: tick it when creating the key.".into(),
+        (Trouble::Network(e), true) => format!("GitHub ne répond pas : {e}"),
+        (Trouble::Network(e), false) => format!("GitHub does not answer: {e}"),
+        (Trouble::Damaged, true) => "Le fichier reçu est abîmé. Kimia réessaiera plus tard.".into(),
+        (Trouble::Damaged, false) => "The file received is damaged. Kimia will try again later.".into(),
+        (Trouble::Install(e), true) => format!("La mise à jour n’a pas pu être préparée : {e}"),
+        (Trouble::Install(e), false) => format!("The update could not be prepared: {e}"),
     }
 }

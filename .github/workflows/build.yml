@@ -50,6 +50,12 @@ jobs:
       - run: ./packaging/windows/smoke.ps1
         shell: powershell
         timeout-minutes: 8
+      - if: ${{ !inputs.quick }}
+        run: |
+          cargo test --release --locked -p kimia-app --lib -- --ignored follows_github
+          ./packaging/windows/update.ps1
+        shell: powershell
+        timeout-minutes: 12
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: shots-windows, path: dist/shots, retention-days: 5 }
@@ -75,6 +81,9 @@ jobs:
           path: dist/Kimia-*-macos.dmg
       - run: ./packaging/macos/smoke.sh
         timeout-minutes: 8
+      - if: ${{ !inputs.quick }}
+        run: ./packaging/macos/update.sh
+        timeout-minutes: 10
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: shots-macos, path: dist/shots, retention-days: 5 }

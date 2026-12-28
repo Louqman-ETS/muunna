@@ -3,6 +3,7 @@
 
 use kimia_app::model::{Event, Item, Model, Status};
 use kimia_app::text;
+use kimia_app::update::{self, State, Trouble};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
@@ -11,7 +12,15 @@ use objc2_finder_sync::FIFinderSyncController;
 use objc2_foundation::*;
 use std::cell::{OnceCell, RefCell};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+
+/// The user asked to restart into the new version.
+static REOPEN: AtomicBool = AtomicBool::new(false);
+
+pub fn reopen() -> bool {
+    REOPEN.load(Ordering::Relaxed)
+}
 
 struct Views {
     window: Retained<NSWindow>,
@@ -26,6 +35,8 @@ struct Views {
     act: Retained<NSButton>,
     add: Retained<NSButton>,
     clear: Retained<NSButton>,
+    /// Only shown when a version is waiting or the key has to be renewed: one for each of the two views.
+    news: [Retained<NSButton>; 2],
 }
 
 pub struct Ivars {
@@ -75,6 +86,23 @@ define_class!(
         fn finder_menu(&self, _: Option<&AnyObject>) {
             // SAFETY: plain call on the main thread.
             unsafe { FIFinderSyncController::showExtensionManagementInterface() };
+        }
+
+        #[unsafe(method(updates:))]
+        fn updates(&self, _: Option<&AnyObject>) {
+            self.update_dialog(None);
+        }
+
+        #[unsafe(method(news:))]
+        fn news(&self, _: Option<&AnyObject>) {
+            match update::state() {
+                State::Ready(_) if !self.ivars().model.borrow().running => self.restart(),
+                State::ByHand(_, file) => {
+                    NSWorkspace::sharedWorkspace().openURL(&NSURL::fileURLWithPath(&ns(&file.to_string_lossy())));
+                }
+                State::Refused => self.update_dialog(None),
+                _ => {}
+            }
         }
 
         #[unsafe(method(clearAll:))]
@@ -254,9 +282,77 @@ impl Window {
         let this: Retained<Self> = unsafe { msg_send![super(this), init] };
         let _ = this.ivars().views.set(this.build());
         this.refresh();
+        this.ask_updates(|| update::check(false), false);
         // Loading the fonts early makes the first PDF as quick as the next ones.
         std::thread::spawn(kimia_core::doc::pdf_write::warm_up);
         this
+    }
+
+    fn restart(&self) {
+        REOPEN.store(true, Ordering::Relaxed);
+        NSApplication::sharedApplication(self.mtm()).terminate(None);
+    }
+
+    /// Asks GitHub on another thread. `tell` shows the answer in the dialog.
+    fn ask_updates(&self, ask: impl FnOnce() -> Result<State, Trouble> + Send + 'static, tell: bool) {
+        let address = MainThreadPointer(self as *const Window);
+        std::thread::spawn(move || {
+            let r = ask();
+            dispatch2::DispatchQueue::main().exec_async(move || {
+                let address = address;
+                // SAFETY: the window object lives as long as the app, and this is the main thread.
+                let w = unsafe { address.get() };
+                w.refresh();
+                if tell {
+                    w.update_dialog(r.err());
+                }
+            });
+        });
+    }
+
+    fn update_dialog(&self, trouble: Option<Trouble>) {
+        let mtm = self.mtm();
+        let state = update::state();
+        let a = NSAlert::new(mtm);
+        a.setMessageText(&ns(text::updates()));
+        let mut lines = vec![trouble.map_or_else(|| text::update_state(&state), |t| text::update_trouble(&t))];
+        if !matches!(state, State::Off | State::Refused) {
+            a.setInformativeText(&ns(&lines.join("\n\n")));
+            a.addButtonWithTitle(&ns(text::back()));
+            a.addButtonWithTitle(&ns(text::check_now()));
+            a.addButtonWithTitle(&ns(text::turn_off()));
+            match a.runModal() {
+                r if r == NSAlertSecondButtonReturn => self.ask_updates(|| update::check(true), true),
+                r if r == NSAlertThirdButtonReturn => update::disconnect(),
+                _ => {}
+            }
+            return self.refresh();
+        }
+        lines.extend([text::updates_why(), text::updates_step1(), text::updates_step2()].map(String::from));
+        a.setInformativeText(&ns(&lines.join("\n\n")));
+        a.addButtonWithTitle(&ns(text::turn_on()));
+        a.addButtonWithTitle(&ns(text::make_key()));
+        a.addButtonWithTitle(&ns(text::cancel())).setKeyEquivalent(&ns("\u{1b}"));
+        let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(300.0, 24.0));
+        let field = NSSecureTextField::initWithFrame(NSSecureTextField::alloc(mtm), frame);
+        field.setPlaceholderString(Some(&ns("github_pat_…")));
+        a.setAccessoryView(Some(&field));
+        a.window().setInitialFirstResponder(Some(&field));
+        loop {
+            match a.runModal() {
+                // The page opens in the browser while the dialog waits for the key.
+                r if r == NSAlertSecondButtonReturn => {
+                    if let Some(u) = NSURL::URLWithString(&ns(update::KEY_PAGE)) {
+                        NSWorkspace::sharedWorkspace().openURL(&u);
+                    }
+                }
+                r if r == NSAlertFirstButtonReturn => {
+                    let key = field.stringValue().to_string();
+                    return self.ask_updates(move || update::connect(&key), true);
+                }
+                _ => return,
+            }
+        }
     }
 
     pub fn present(&self) {
@@ -341,7 +437,8 @@ impl Window {
         finder.setContentTintColor(Some(&NSColor::controlAccentColor()));
         // SAFETY: plain call on the main thread.
         finder.setHidden(unsafe { FIFinderSyncController::isExtensionEnabled() });
-        let empty = stack(&[&icon, &title, &note, &choose, &finder], true, 12.0, mtm);
+        let news = [(); 2].map(|()| self.button("", sel!(news:)));
+        let empty = stack(&[&icon, &title, &note, &choose, &finder, &news[0]], true, 12.0, mtm);
         empty.setTranslatesAutoresizingMaskIntoConstraints(false);
         root.addSubview(&empty);
         NSLayoutConstraint::activateConstraints(&NSArray::from_retained_slice(&[
@@ -391,7 +488,7 @@ impl Window {
         bar.setIndeterminate(false);
         let hint = label("", mtm);
         small(&hint);
-        let full = stack(&[&top, &scroll, &bar, &hint, &controls], true, 10.0, mtm);
+        let full = stack(&[&news[1], &top, &scroll, &bar, &hint, &controls], true, 10.0, mtm);
         full.setAlignment(NSLayoutAttribute::Leading);
         pin(&full, &root, 20.0, 40.0, 20.0);
         for v in [&*top as &NSView, &scroll, &bar, &controls] {
@@ -410,6 +507,7 @@ impl Window {
             act,
             add,
             clear,
+            news,
         }
     }
 
@@ -450,6 +548,17 @@ impl Window {
         v.hint.setStringValue(&ns(text::approximate()));
         v.act.setTitle(&ns(if m.running { text::cancel() } else { text::convert() }));
         v.act.setEnabled(m.running || m.can_start());
+        let state = update::state();
+        let act = match &state {
+            State::Ready(_) => Some(text::restart()),
+            State::ByHand(..) => Some(text::open_file()),
+            State::Refused => Some(text::make_key()),
+            State::Off | State::UpToDate => None,
+        };
+        for b in &v.news {
+            b.setHidden(act.is_none() || m.running);
+            b.setTitle(&ns(&format!("{} {}", text::update_state(&state), act.unwrap_or_default())));
+        }
         // The table reads the model again, so it must be free.
         drop(m);
         v.table.sizeToFit();

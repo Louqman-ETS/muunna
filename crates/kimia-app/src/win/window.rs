@@ -2,8 +2,11 @@
 
 use super::{Bell, dialogs, menu};
 use kimia_app::model::{Event, Model, Status};
+use kimia_app::update::{self, State, Trouble};
 use kimia_app::{inbox, text};
 use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -25,6 +28,15 @@ enum Msg {
     Reveal(PathBuf),
     RightClick(bool),
     Mail(bool),
+    Updates(bool),
+    MakeKey,
+    Key(String),
+    Connect,
+    Disconnect,
+    Check,
+    Update(Result<State, Trouble>),
+    Restart,
+    OpenFile(PathBuf),
 }
 
 struct Main {
@@ -33,7 +45,16 @@ struct Main {
     bell: Bell,
     icon: Option<String>,
     events: Option<Events>,
+    update: State,
+    trouble: Option<Trouble>,
+    /// The page of the updates is shown, and GitHub is being asked.
+    updates: bool,
+    asking: bool,
+    key: String,
 }
+
+/// The user asked to restart into the new version.
+static REOPEN: AtomicBool = AtomicBool::new(false);
 
 type Events = Arc<Mutex<Receiver<Event>>>;
 
@@ -50,10 +71,12 @@ fn next(events: &Events) -> Msg {
     Msg::Events(list)
 }
 
-pub fn run() {
+/// Returns whether the app must open again.
+pub fn run() -> bool {
     if let Err(e) = App::run_component::<Main>(()) {
         dialogs::error("Kimia", &e.message());
     }
+    REOPEN.load(Ordering::Relaxed)
 }
 
 impl Main {
@@ -88,7 +111,21 @@ impl Component for Main {
             let _ = seen.parent().map(std::fs::create_dir_all);
             let _ = std::fs::write(seen, "1");
         }
-        let m = Main { model, right_click, bell, icon, events: None };
+        let m = Main {
+            model,
+            right_click,
+            bell,
+            icon,
+            events: None,
+            update: update::state(),
+            trouble: None,
+            updates: false,
+            asking: false,
+            key: String::new(),
+        };
+        if m.update != State::Off {
+            context.spawn_background(|_| Msg::Update(update::check(false)));
+        }
         // Loading the fonts early makes the first PDF as quick as the next ones.
         std::thread::spawn(kimia_core::doc::pdf_write::warm_up);
         m.watch(context);
@@ -140,6 +177,40 @@ impl Component for Main {
                 let ok = if on { menu::register() } else { menu::unregister() }.is_ok();
                 self.right_click = if ok { on } else { menu::registered() };
             }
+            Msg::Updates(on) => {
+                self.updates = on;
+                self.key.clear();
+                self.trouble = None;
+            }
+            Msg::MakeKey => dialogs::launch(update::KEY_PAGE.as_ref()),
+            Msg::Key(k) => self.key = k,
+            Msg::Connect => {
+                let key = std::mem::take(&mut self.key);
+                self.asking = true;
+                self.trouble = None;
+                context.spawn_background(move |_| Msg::Update(update::connect(&key)));
+            }
+            Msg::Disconnect => {
+                update::disconnect();
+                self.update = State::Off;
+                self.trouble = None;
+            }
+            Msg::Check => {
+                self.asking = true;
+                self.trouble = None;
+                context.spawn_background(|_| Msg::Update(update::check(true)));
+            }
+            Msg::Update(r) => {
+                self.asking = false;
+                self.update = update::state();
+                // Only told to someone who asked: a computer without Internet is not news.
+                self.trouble = r.err().filter(|_| self.updates);
+            }
+            Msg::Restart => {
+                REOPEN.store(true, Ordering::Relaxed);
+                let _ = context.close_window();
+            }
+            Msg::OpenFile(p) => dialogs::launch(p.as_os_str()),
             Msg::Mail(more) => {
                 let files = inbox::receive();
                 // A second start without files only brings the window to the front.
@@ -161,7 +232,21 @@ impl Component for Main {
         // The title bar of Windows itself: one drawn by the app is measured again at every step of a
         // move, which makes the window trail behind a fast mouse.
         context.window_title("Kimia");
-        let body: View = if self.model.items.is_empty() { self.empty(context) } else { self.list(context) };
+        let page: View = if self.updates {
+            self.update_page(context)
+        } else if self.model.items.is_empty() {
+            self.empty(context)
+        } else {
+            self.list(context)
+        };
+        let body: View = match self.news(context).filter(|_| !self.updates && !self.model.running) {
+            Some(news) => Grid::new()
+                .rows([GridLength::Auto, GridLength::STAR])
+                .row_spacing(12.0)
+                .children((news, Border::new().grid_row(1).content(page)))
+                .into(),
+            None => page,
+        };
         Border::new()
             .padding(Thickness::uniform(20.0))
             .drop_policy(DragDropPolicy::new().storage_items(DragDropAction::new(DragDropOperation::Copy).caption(text::convert())))
@@ -176,6 +261,76 @@ impl Component for Main {
 }
 
 impl Main {
+    /// A line at the top once a version is waiting, or when the key has to be renewed.
+    fn news(&self, context: &mut ViewContext<Self>) -> Option<View> {
+        let (act, label) = match &self.update {
+            State::Off | State::UpToDate => return None,
+            State::Ready(_) => (Msg::Restart, text::restart()),
+            State::ByHand(_, file) => (Msg::OpenFile(file.clone()), text::open_file()),
+            State::Refused => (Msg::Updates(true), text::make_key()),
+        };
+        let line = Grid::new().columns([GridLength::STAR, GridLength::Auto]).column_spacing(12.0).children((
+            TextBlock::new().text(text::update_state(&self.update)).text_wrapping(TextWrapping::Wrap).vertical_alignment(VerticalAlignment::Center),
+            Button::new().grid_column(1).on_click(context.message(act)).content(label),
+        ));
+        Some(
+            Border::new()
+                .background(ThemeBrush::CardBackground)
+                .border_brush(ThemeBrush::CardStroke)
+                .border_thickness(Thickness::uniform(1.0))
+                .corner_radius(CornerRadius::uniform(4.0))
+                .padding(Thickness::xy(12.0, 8.0))
+                .content(line)
+                .into(),
+        )
+    }
+
+    fn update_page(&self, context: &mut ViewContext<Self>) -> View {
+        let say = |s: &str| TextBlock::new().text(s).text_wrapping(TextWrapping::Wrap);
+        let mut v: Vec<View> = vec![say(text::updates()).font_size(20.0).font_weight(FontWeight::SEMI_BOLD).into()];
+        v.push(say(&text::update_state(&self.update)).opacity(0.7).into());
+        let left = HorizontalAlignment::Left;
+        if matches!(self.update, State::Off | State::Refused) {
+            v.push(say(text::updates_why()).into());
+            v.push(say(text::updates_step1()).into());
+            v.push(Button::new().horizontal_alignment(left).on_click(context.message(Msg::MakeKey)).content(text::make_key()).into());
+            v.push(say(text::updates_step2()).into());
+            let field = PasswordBox::new()
+                .placeholder_text("github_pat_…")
+                .is_enabled(!self.asking)
+                .password(self.key.as_str())
+                .on_password_changed(context.callback(|k: Rc<str>| Msg::Key(k.to_string())));
+            v.push(field.into());
+            let on = Button::new()
+                .style(ButtonStyle::Accent)
+                .is_enabled(!self.asking && !self.key.trim().is_empty())
+                .on_click(context.message(Msg::Connect))
+                .content(if self.asking { text::checking() } else { text::turn_on() });
+            v.push(on.horizontal_alignment(left).into());
+        } else {
+            let check = Button::new()
+                .is_enabled(!self.asking)
+                .on_click(context.message(Msg::Check))
+                .content(if self.asking { text::checking() } else { text::check_now() });
+            let off = Button::new().is_enabled(!self.asking).on_click(context.message(Msg::Disconnect)).content(text::turn_off());
+            let mut row: Vec<View> = vec![check.into(), off.into()];
+            if matches!(self.update, State::Ready(_)) {
+                row.insert(0, Button::new().style(ButtonStyle::Accent).on_click(context.message(Msg::Restart)).content(text::restart()).into());
+            }
+            v.push(StackPanel::new().orientation(Orientation::Horizontal).spacing(8.0).children(row).into());
+        }
+        if let Some(t) = &self.trouble {
+            v.push(say(&text::update_trouble(t)).foreground(ThemeBrush::SystemCritical).into());
+        }
+        Grid::new()
+            .rows([GridLength::STAR, GridLength::Auto])
+            .children((
+                ScrollViewer::new().content(StackPanel::new().spacing(12.0).children(v)),
+                Button::new().grid_row(1).on_click(context.message(Msg::Updates(false))).content(text::back()),
+            ))
+            .into()
+    }
+
     fn empty(&self, context: &mut ViewContext<Self>) -> View {
         let center = StackPanel::new()
             .spacing(10.0)
@@ -218,6 +373,12 @@ impl Main {
                     .on_content(text::right_click())
                     .off_content(text::right_click())
                     .on_toggled(context.callback(Msg::RightClick)),
+                HyperlinkButton::new()
+                    .grid_row(1)
+                    .horizontal_alignment(HorizontalAlignment::Right)
+                    .vertical_alignment(VerticalAlignment::Bottom)
+                    .on_click(context.message(Msg::Updates(true)))
+                    .content(text::updates()),
             ))
             .into()
     }

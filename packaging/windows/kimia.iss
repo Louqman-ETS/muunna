@@ -43,7 +43,10 @@ Type: files; Name: "{app}\kimia_shell.*.old"
 Name: "{userprograms}\Kimia"; Filename: "{app}\Kimia.exe"
 
 [Run]
-Filename: "{app}\Kimia.exe"; Parameters: "--register"; Flags: runhidden
+Filename: "{app}\Kimia.exe"; Parameters: "--register"; Flags: runhidden; Check: not Update
+; An update started by Kimia itself, see `update` in the app.
+Filename: "{app}\Kimia.exe"; Parameters: "--refresh"; Flags: runhidden; Check: Update
+Filename: "{app}\Kimia.exe"; Flags: nowait; Check: Reopen
 ; Windows 11 only: Windows 10 has a single menu.
 Filename: "{app}\Kimia.exe"; Parameters: "--short-menu"; Description: "{cm:ShortMenu}"; Flags: postinstall runhidden skipifsilent; MinVersion: 10.0.22000; Check: FileExists(ExpandConstant('{app}\KimiaMenu.msix'))
 Filename: "{app}\Kimia.exe"; Description: "{cm:LaunchProgram,Kimia}"; Flags: postinstall nowait skipifsilent
@@ -56,6 +59,16 @@ Filename: "{app}\Kimia.exe"; Parameters: "--no-short-menu"; Flags: runhidden; Ru
 Type: files; Name: "{app}\kimia_shell.*.old"
 
 [Code]
+function Update: Boolean;
+begin
+  Result := ExpandConstant('{param:UPDATE|0}') = '1';
+end;
+
+function Reopen: Boolean;
+begin
+  Result := ExpandConstant('{param:REOPEN|0}') = '1';
+end;
+
 // File Explorer may be using the library of the short menu. A library in use can be renamed, not
 // replaced: so nothing of the user has to be closed.
 function PrepareToInstall(var NeedsRestart: Boolean): String;
