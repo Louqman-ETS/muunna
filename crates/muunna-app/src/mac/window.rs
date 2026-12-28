@@ -430,7 +430,13 @@ impl Window {
         }
     }
 
-    pub fn set_mode(&self, mode: Mode) {
+    /// Files from the Finder menu, with what was chosen there.
+    pub fn receive(&self, files: Vec<PathBuf>, mode: Mode) {
+        self.ivars().model.borrow_mut().receive(files, Some(mode));
+        self.refresh();
+    }
+
+    fn set_mode(&self, mode: Mode) {
         self.ivars().model.borrow_mut().set_mode(mode);
         self.refresh();
     }

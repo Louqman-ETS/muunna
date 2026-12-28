@@ -11,15 +11,15 @@ fn dir() -> Option<PathBuf> {
     Some(crate::model::config_dir()?.join("inbox"))
 }
 
-/// First line of a list meant to be compressed; no path looks like it.
-const COMPRESS: &str = "?compress";
+/// First line of a list meant for something else than a conversion; no path looks like it.
+const HEADS: [(&str, Mode); 2] = [("?compress", Mode::Compress), ("?merge", Mode::Merge)];
 
 pub fn send(files: &[PathBuf], mode: Mode) -> std::io::Result<()> {
     static N: AtomicU32 = AtomicU32::new(0);
     let d = dir().ok_or(std::io::ErrorKind::NotFound)?;
     std::fs::create_dir_all(&d)?;
     let name = format!("{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed));
-    let head = if mode == Mode::Compress { format!("{COMPRESS}\n") } else { String::new() };
+    let head = HEADS.iter().find(|h| h.1 == mode).map(|h| format!("{}\n", h.0)).unwrap_or_default();
     let text = head + &files.iter().map(|f| format!("{}\n", f.display())).collect::<String>();
     // Renamed once complete, so that the reader never sees half a list.
     let tmp = d.join(format!("{name}.tmp"));
@@ -37,10 +37,9 @@ pub fn receive() -> (Vec<PathBuf>, Option<Mode>) {
     lists.sort();
     for l in lists {
         if let Ok(s) = std::fs::read_to_string(&l) {
-            if s.lines().next() == Some(COMPRESS) {
-                mode = Some(Mode::Compress);
-            }
-            out.extend(s.lines().filter(|l| *l != COMPRESS).map(PathBuf::from));
+            let head = HEADS.iter().find(|h| s.lines().next() == Some(h.0));
+            mode = head.map(|h| h.1).or(mode);
+            out.extend(s.lines().skip(head.is_some() as usize).map(PathBuf::from));
         }
         let _ = std::fs::remove_file(l);
     }

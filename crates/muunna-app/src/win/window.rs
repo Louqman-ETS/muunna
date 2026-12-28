@@ -106,10 +106,7 @@ impl Component for Main {
         let icon = std::env::current_exe().ok().map(|e| e.with_file_name("muunna.ico")).filter(|i| i.exists()).map(|i| i.display().to_string());
         let mut model = Model::new();
         let (files, mode) = inbox::receive();
-        model.add(files);
-        if let Some(mode) = mode {
-            model.set_mode(mode);
-        }
+        model.receive(files, mode);
         let mut right_click = menu::registered();
         // First start: the menu entry is what makes the app handy, and one switch removes it.
         let seen = muunna_app::model::config_dir().map(|d| d.join("menu.txt"));
@@ -235,10 +232,7 @@ impl Component for Main {
                 let (files, mode) = inbox::receive();
                 // A second start without files only brings the window to the front.
                 let _ = context.activate_window();
-                self.model.add(files);
-                if let Some(mode) = mode {
-                    self.model.set_mode(mode);
-                }
+                self.model.receive(files, mode);
                 if more {
                     self.watch(context);
                 }

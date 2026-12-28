@@ -45,6 +45,7 @@ enum Entry {
     Root,
     To(Format),
     Lighter,
+    Merge,
     Separator,
     More,
 }
@@ -100,6 +101,7 @@ impl IExplorerCommand_Impl for Command_Impl {
             Entry::Root => text::convert(),
             Entry::To(f) => text::format(f),
             Entry::Lighter => text::compress(),
+            Entry::Merge => text::merge(),
             Entry::More => text::more(),
             Entry::Separator => "",
         })
@@ -140,6 +142,9 @@ impl IExplorerCommand_Impl for Command_Impl {
             Entry::Lighter => {
                 c.arg("--compress");
             }
+            Entry::Merge => {
+                c.arg("--merge");
+            }
             Entry::More => {}
             Entry::Root | Entry::Separator => return Ok(()),
         }
@@ -166,6 +171,9 @@ impl IExplorerCommand_Impl for Command_Impl {
         }
         if offer.lighter {
             list.push(Entry::Lighter);
+        }
+        if offer.merge {
+            list.push(Entry::Merge);
         }
         list.push(Entry::More);
         Ok(List { list, at: AtomicUsize::new(0), _alive: Alive::new() }.into())
