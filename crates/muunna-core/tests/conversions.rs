@@ -123,6 +123,15 @@ fn transparency_becomes_white_in_jpeg() {
 }
 
 #[test]
+fn json_keeps_columns_with_missing_or_colliding_names() {
+    let d = Dir::new("headers");
+    let csv = d.put("a.csv", "a,a_3,a\n1,2,3,4\n");
+    let json = std::fs::read(d.run(&csv, Format::Json).unwrap()).unwrap();
+    let rows: serde_json::Value = serde_json::from_slice(&json).unwrap();
+    assert_eq!(rows, serde_json::json!([{"a": 1, "a_3": 2, "a_4": 3, "_4": 4}]));
+}
+
+#[test]
 fn spreadsheets_keep_their_values() {
     let d = Dir::new("sheets");
     let csv = d.put("a.csv", "Nom,Montant,Code,Date\nÉlodie,1234.5,007,2026-01-31\n\"Dupont, Jean\",-3,12,\n");

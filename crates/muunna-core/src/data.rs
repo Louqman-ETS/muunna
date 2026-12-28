@@ -144,14 +144,23 @@ pub fn from_sheets(sheets: &[Sheet]) -> Value {
         if !header(&s.rows) {
             return s.rows.iter().map(|r| r.iter().map(val).collect::<Value>()).collect();
         }
-        let mut keys: Vec<String> = Vec::new();
-        for (i, k) in s.rows[0].iter().enumerate() {
-            let k = k.show();
-            keys.push(if k.is_empty() || keys.contains(&k) { format!("{k}_{}", i + 1) } else { k });
+        let mut keys = Map::new();
+        for i in 0..s.rows.iter().map(Vec::len).max().unwrap_or(0) {
+            let name = s.rows[0].get(i).map(Cell::show).unwrap_or_default();
+            let mut key = name.clone();
+            let mut n = i + 1;
+            while key.is_empty() || keys.contains_key(&key) {
+                key = format!("{name}_{n}");
+                n += 1;
+            }
+            keys.insert(key, Value::Null);
         }
         s.rows[1..]
             .iter()
-            .map(|r| Value::Object(keys.iter().enumerate().map(|(i, k)| (k.clone(), r.get(i).map_or(Value::Null, val))).collect()))
+            .map(|r| {
+                let names = keys.keys().take(r.len().max(s.rows[0].len()));
+                Value::Object(names.enumerate().map(|(i, k)| (k.clone(), r.get(i).map_or(Value::Null, val))).collect())
+            })
             .collect()
     };
     match sheets {
