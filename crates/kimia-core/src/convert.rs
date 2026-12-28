@@ -1,7 +1,7 @@
 //! Which conversions exist, and how each one runs.
 
 use crate::doc::*;
-use crate::{Error, Fidelity, Format, Kind, Result, archive, data, external, image_conv, pdf, sheet};
+use crate::{Error, Fidelity, Format, Kind, Result, archive, data, external, image_conv, pdf, sheet, word};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -293,6 +293,8 @@ fn convert_inner(job: &Job, cancel: &AtomicBool) -> Result<Outcome> {
                 std::fs::read(&job.input)?
             } else if let Some(b) = office_pdf(job, from, &stop)? {
                 b
+            } else if let Some(b) = word_pdf(job, from) {
+                b
             } else {
                 pdf_write::write(&read_document(job, from, &stop)?)?
             };
@@ -302,6 +304,11 @@ fn convert_inner(job: &Job, cancel: &AtomicBool) -> Result<Outcome> {
         (Kind::Document, _) => {
             if to == Format::Pdf
                 && let Some(b) = office_pdf(job, from, &stop)?
+            {
+                return one(b);
+            }
+            if to == Format::Pdf
+                && let Some(b) = word_pdf(job, from)
             {
                 return one(b);
             }
@@ -327,6 +334,14 @@ fn office_pdf(job: &Job, from: Format, stop: &dyn Fn() -> bool) -> Result<Option
         return Ok(None);
     }
     external::office(&job.input, Format::Pdf, stop).map(Some)
+}
+
+/// Word files keep their pages as they are; a file too unusual for that takes the common path.
+fn word_pdf(job: &Job, from: Format) -> Option<Vec<u8>> {
+    if from != Format::Docx {
+        return None;
+    }
+    word::to_pdf(std::fs::read(&job.input).ok()?).ok()
 }
 
 fn read_document(job: &Job, from: Format, stop: &(dyn Fn() -> bool + Sync)) -> Result<Document> {

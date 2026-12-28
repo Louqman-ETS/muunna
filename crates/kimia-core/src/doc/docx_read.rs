@@ -265,7 +265,7 @@ fn apply(p: &mut RunProps, pairs: &[(String, Option<String>)]) {
     }
 }
 
-fn named_highlight(v: &str) -> Option<[u8; 3]> {
+pub(crate) fn named_highlight(v: &str) -> Option<[u8; 3]> {
     Some(match v {
         "yellow" => [255, 255, 0],
         "green" => [0, 255, 0],
