@@ -161,7 +161,7 @@ fn free_name(dir: &Path, stem: &str, ext: &str) -> PathBuf {
     p
 }
 
-/// Writes beside the destination then renames, so that a failure never leaves half a file.
+/// Stages the complete result beside the destination before claiming a name.
 /// An existing file is never replaced: the name gets a number instead.
 struct Pending {
     tmp: PathBuf,
@@ -218,13 +218,52 @@ fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     {
         use rustix::fs::{CWD, RenameFlags, renameat_with};
-        renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE).map_err(Into::into)
+        match renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE) {
+            Ok(()) => Ok(()),
+            Err(e) => copy_if_unsupported(from, to, e),
+        }
     }
     #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
     {
         std::fs::hard_link(from, to)?;
         std::fs::remove_file(from)
     }
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn copy_if_unsupported(from: &Path, to: &Path, error: rustix::io::Errno) -> std::io::Result<()> {
+    use rustix::io::Errno;
+    use std::fs::File;
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+
+    match error {
+        Errno::NOTSUP | Errno::NOSYS => {}
+        #[cfg(target_os = "macos")]
+        Errno::OPNOTSUPP => {}
+        #[cfg(target_os = "linux")]
+        Errno::INVAL => {}
+        _ => return Err(error.into()),
+    }
+    // macOS exFAT lacks exclusive rename. Claim the name across processes and
+    // write only through that handle, even if the path changes during the copy.
+    let mut src = File::open(from)?;
+    let mut dst = File::options()
+        .write(true)
+        .create_new(true)
+        .mode(src.metadata()?.mode() & 0o777)
+        .open(to)?;
+    // sync_all requests F_FULLFSYNC on macOS, another optional volume feature.
+    let copied = std::io::copy(&mut src, &mut dst);
+    let sync = || rustix::fs::fsync(&dst);
+    if let Err(e) = copied.and_then(|_| rustix::io::retry_on_intr(sync).map_err(Into::into)) {
+        if let (Ok(a), Ok(b)) = (dst.metadata(), std::fs::symlink_metadata(to))
+            && (a.dev(), a.ino()) == (b.dev(), b.ino())
+        {
+            let _ = std::fs::remove_file(to);
+        }
+        return Err(e);
+    }
+    std::fs::remove_file(from)
 }
 
 #[test]
@@ -237,6 +276,21 @@ fn publishing_to_a_claimed_name_preserves_both_files() {
     assert_eq!(rename_new(&b.tmp, &a.tmp).unwrap_err().kind(), std::io::ErrorKind::AlreadyExists);
     assert_eq!(std::fs::read_to_string(&a.tmp).unwrap(), "first");
     assert_eq!(std::fs::read_to_string(&b.tmp).unwrap(), "second");
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    {
+        use rustix::io::Errno;
+        use std::io::ErrorKind;
+        let dest = Pending::new(&out).unwrap();
+        let publish = |e| copy_if_unsupported(&a.tmp, &dest.tmp, e);
+        assert_eq!(publish(Errno::ACCESS).unwrap_err().kind(), ErrorKind::PermissionDenied);
+        publish(Errno::NOTSUP).unwrap();
+        assert!(!a.tmp.exists());
+        let collision = copy_if_unsupported(&b.tmp, &dest.tmp, Errno::NOTSUP);
+        assert_eq!(collision.unwrap_err().kind(), ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read_to_string(&dest.tmp).unwrap(), "first");
+        assert_eq!(std::fs::read_to_string(&b.tmp).unwrap(), "second");
+    }
 }
 
 impl Drop for Pending {
