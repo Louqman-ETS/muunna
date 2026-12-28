@@ -75,8 +75,16 @@ fn rebuild(mut doc: Document, pictures: bool, stop: Stop) -> Result<Vec<u8>> {
     for (id, s) in new {
         doc.objects.insert(id, Object::Stream(s));
     }
+    pack(doc, stop)
+}
+
+/// Writes a document as small as it can be without looking at its pictures.
+pub(crate) fn pack(mut doc: Document, stop: Stop) -> Result<Vec<u8>> {
     merge_twins(&mut doc);
     doc.prune_objects();
+    if stop() {
+        return Err(Error::Cancelled);
+    }
     // Objects packed together came with PDF 1.5, and the first archive standard forbids them.
     let modern = !old_archive(&doc);
     let options = SaveOptions::builder().use_object_streams(modern).use_xref_streams(modern).compression_level(9).max_objects_per_stream(200).build();
