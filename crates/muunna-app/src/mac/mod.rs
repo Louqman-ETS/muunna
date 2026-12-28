@@ -30,7 +30,7 @@ pub fn main(start: Start) {
         }
         // The Finder menu is an extension turned on in System Settings, not something to install.
         Start::Menu(_) | Start::ShortMenu(_) | Start::Refresh | Start::Update => return,
-        Start::Window(f) => f,
+        Start::Window(f, _) => f,
     };
     let delegate = Delegate::new(files, mtm);
     app.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
@@ -55,19 +55,20 @@ fn alert(title: &str, list: &[(PathBuf, String)], mtm: MainThreadMarker) {
 }
 
 /// What the Finder extension asks for: `muunna://convert?to=pdf&file=…`, `muunna://compress?file=…`
-/// or `muunna://open?file=…`.
+/// `muunna://merge?file=…` or `muunna://open?file=…`.
 struct Request {
     goal: Option<Goal>,
+    merge: bool,
     files: Vec<PathBuf>,
 }
 
 fn request(url: &NSURL) -> Option<Request> {
     if url.isFileURL() {
-        return Some(Request { goal: None, files: vec![PathBuf::from(url.path()?.to_string())] });
+        return Some(Request { goal: None, merge: false, files: vec![PathBuf::from(url.path()?.to_string())] });
     }
     let parts = NSURLComponents::componentsWithURL_resolvingAgainstBaseURL(url, false)?;
-    let lighter = parts.host().is_some_and(|h| h.to_string() == "compress");
-    let mut r = Request { goal: lighter.then_some(Goal::Lighter), files: Vec::new() };
+    let host = parts.host()?.to_string();
+    let mut r = Request { goal: (host == "compress").then_some(Goal::Lighter), merge: host == "merge", files: Vec::new() };
     for q in parts.queryItems()?.iter() {
         let value = q.value()?.to_string();
         match q.name().to_string().as_str() {
@@ -121,9 +122,16 @@ define_class!(
                 match r.goal {
                     Some(goal) if model::needs_window(&r.files, goal) => {
                         self.ivars().asked.set(true);
-                        self.show(r.files);
+                        self.show(Vec::new());
                         if let Some(w) = self.ivars().window.get() {
-                            w.set_mode(Mode::Compress);
+                            w.receive(r.files, Mode::Compress);
+                        }
+                    }
+                    _ if r.merge => {
+                        self.ivars().asked.set(true);
+                        self.show(Vec::new());
+                        if let Some(w) = self.ivars().window.get() {
+                            w.receive(r.files, Mode::Merge);
                         }
                     }
                     Some(goal) => self.work(r.files, goal),

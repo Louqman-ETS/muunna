@@ -155,6 +155,17 @@ impl Model {
         self.append(found);
     }
 
+    /// Files sent by the right-click menu, with what was chosen there.
+    pub fn receive(&mut self, files: Vec<PathBuf>, mode: Option<Mode>) {
+        self.add(files);
+        let Some(mode) = mode else { return };
+        self.set_mode(mode);
+        // The menu gives them in no useful order, sometimes one by one.
+        if mode == Mode::Merge && !self.running && self.items.iter().all(|i| i.status == Status::Waiting) {
+            self.items.sort_by_cached_key(|i| natural(&i.name()));
+        }
+    }
+
     fn append(&mut self, found: Vec<PathBuf>) {
         for path in found {
             if self.items.iter().any(|i| i.path == path) || self.items.len() >= MOST {
@@ -453,6 +464,26 @@ pub fn needs_window(files: &[PathBuf], goal: Goal) -> bool {
     goal == Goal::Lighter && files.iter().any(|f| Format::from_name(f).is_some_and(|f| f.kind() == Kind::Video))
 }
 
+/// Puts `page 2` before `page 10`, like the file managers.
+fn natural(name: &str) -> Vec<(u64, String)> {
+    let mut out = vec![(0u64, String::new())];
+    let mut digits = false;
+    for c in name.to_lowercase().chars() {
+        match c.to_digit(10) {
+            Some(d) => {
+                if !digits {
+                    out.push((0, String::new()));
+                }
+                let last = out.last_mut().expect("never empty");
+                last.0 = last.0.saturating_mul(10).saturating_add(d as u64);
+            }
+            None => out.last_mut().expect("never empty").1.push(c),
+        }
+        digits = c.is_ascii_digit();
+    }
+    out
+}
+
 fn collect(p: &Path, depth: usize, out: &mut Vec<PathBuf>) {
     if out.len() >= MOST {
         return;
@@ -643,6 +674,13 @@ mod tests {
         assert!(matches!(m.items[1].status, Status::Failed(_)) && m.items[0].status == Status::Waiting, "{:?}", m.items);
         assert!(m.can_start() && !d.join("whole (2).txt").exists());
         std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn names_sort_like_in_the_file_manager() {
+        let mut names = ["page 10.pdf", "Page 2.pdf", "annexe.pdf", "page 1.pdf", "1.pdf", "page.pdf"];
+        names.sort_by_cached_key(|n| natural(n));
+        assert_eq!(names, ["1.pdf", "annexe.pdf", "page 1.pdf", "Page 2.pdf", "page 10.pdf", "page.pdf"]);
     }
 
     #[test]

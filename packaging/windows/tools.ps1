@@ -30,12 +30,24 @@ using System; using System.Runtime.InteropServices;
 public static class Mouse {
     [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] static extern void mouse_event(uint f, uint x, uint y, uint d, UIntPtr e);
+    public static void Drag(int x, int y, int tx, int ty) {
+        SetCursorPos(x, y); System.Threading.Thread.Sleep(400);
+        mouse_event(2u, 0, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(400);
+        for (int i = 1; i <= 40; i++) { SetCursorPos(x + (tx - x) * i / 40, y + (ty - y) * i / 40); System.Threading.Thread.Sleep(30); }
+        System.Threading.Thread.Sleep(800); mouse_event(4u, 0, 0, 0, UIntPtr.Zero);
+    }
     public static void Click(int x, int y, bool right) {
         SetCursorPos(x, y); System.Threading.Thread.Sleep(300);
         mouse_event(right ? 8u : 2u, 0, 0, 0, UIntPtr.Zero); mouse_event(right ? 16u : 4u, 0, 0, 0, UIntPtr.Zero);
     }
 }
 '@
+# Holds a control and drops it on another one, slowly enough for the window to follow.
+function Drag($from, $to) {
+    $a = (Find $from).Current.BoundingRectangle; $b = (Find $to).Current.BoundingRectangle
+    [Mouse]::Drag($a.X + 20, $a.Y + $a.Height / 2, $b.X + 20, $b.Y)
+    Start-Sleep 2
+}
 function Find($name, $seconds = 8) {
     $test = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::NameProperty), $name
     $end = (Get-Date).AddSeconds($seconds)
