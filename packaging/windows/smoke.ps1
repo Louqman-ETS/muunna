@@ -46,6 +46,7 @@ foreach ($c in @('guide.md pdf', 'guide.md docx', 'rapport.docx pdf', 'photo.png
 }
 & $cli "$dir\guide.md" --to pdf -o "$dir\une.pdf"
 & $cli "$dir\une.pdf" --to docx -o "$dir\retour.docx"
+if ($env:SHOTS_IN_LOG) { 'SHOT pdf ' + [Convert]::ToBase64String([IO.File]::ReadAllBytes("$dir\une.pdf")) }
 Check 'pdf -> docx' (Test-Path "$dir\retour.docx")
 
 '--- entries of the full right-click menu'
