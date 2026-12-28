@@ -182,8 +182,8 @@ fn markdown_links_to_its_own_image_folder() {
     let d = Dir::new("linked");
     let png = d.0.join("pic.png");
     image::RgbImage::new(1, 1).save(&png).unwrap();
-    let html = d.put("note #1%20(.html", r#"<img src="pic.png">"#);
-    let existing = d.0.join("out/note #1%20(_images");
+    let html = d.put("note #1%20(&amp;.html", r#"<img src="pic.png">"#);
+    let existing = d.0.join("out/note #1%20(&amp;_images");
     std::fs::create_dir_all(&existing).unwrap();
     let md = d.run(&html, Format::Markdown).unwrap();
     let text = std::fs::read_to_string(&md).unwrap();

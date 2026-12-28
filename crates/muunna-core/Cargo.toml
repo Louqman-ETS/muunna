@@ -16,6 +16,7 @@ image = { version = "0.25.10", default-features = false, features = ["avif", "bm
 jpeg-encoder = "0.7.1"
 krilla = "0.8.2"
 markup5ever_rcdom = "0.40.1"
+percent-encoding = "2.3.2"
 pulldown-cmark = "0.13.6"
 rayon = "1.12.0"
 resvg = "0.51.0"

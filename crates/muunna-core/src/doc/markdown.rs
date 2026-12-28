@@ -364,8 +364,9 @@ fn level_num(l: HeadingLevel) -> u8 {
 
 /// Writes Markdown. Pictures are referenced as `<folder>/image-N.ext`; the caller stores them.
 pub fn write(doc: &Document, folder: &str) -> String {
-    let folder = folder.replace('%', "%25").replace(' ', "%20").replace('#', "%23").replace('?', "%3F")
-        .replace('(', "%28").replace(')', "%29");
+    use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
+    const ESCAPE: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'_').remove(b'.').remove(b'~').remove(b'/');
+    let folder = utf8_percent_encode(folder, ESCAPE).to_string();
     let mut w = Writer { doc, folder: &folder, notes: Vec::new() };
     let mut out = String::new();
     if let Some(t) = &doc.meta.title {
