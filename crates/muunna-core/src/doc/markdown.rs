@@ -503,7 +503,7 @@ impl Writer<'_> {
                 }
                 Block::Para { inlines, .. } => {
                     let s = self.inlines(inlines, false);
-                    let s = s.trim().trim_end_matches('\\').trim_end();
+                    let s = s.trim_end_matches("\\\n").trim();
                     if !s.is_empty() {
                         out.push_str(&escape_line_start(s.to_string()));
                         out.push_str(sep);
