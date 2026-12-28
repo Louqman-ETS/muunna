@@ -90,6 +90,10 @@ impl Model {
         if self.finished() {
             self.items.clear();
         }
+        self.append(found);
+    }
+
+    fn append(&mut self, found: Vec<PathBuf>) {
         for path in found {
             if self.items.iter().any(|i| i.path == path) || self.items.len() >= MOST {
                 continue;
@@ -217,9 +221,13 @@ impl Model {
             Event::Finished(id, s) => set(id, s),
             Event::AllDone => {
                 self.running = false;
-                if !self.pending.is_empty() {
-                    let files = std::mem::take(&mut self.pending);
-                    self.add(files);
+                // The results just obtained stay on screen, above the files that waited.
+                let mut found = Vec::new();
+                for p in std::mem::take(&mut self.pending) {
+                    collect(&p, 0, &mut found);
+                }
+                if !found.is_empty() {
+                    self.append(found);
                 }
             }
         }
@@ -356,6 +364,16 @@ mod tests {
         m.apply(Event::AllDone);
         assert!(m.can_start());
         assert_eq!(m.items[0].path, path);
+        // The results of the batch that just ended stay in the list.
+        m.items[0].status = Status::Done(vec![d.join("next.pdf")]);
+        m.running = true;
+        let after = d.join("after.md");
+        std::fs::write(&after, "After").unwrap();
+        m.add([after.clone()]);
+        m.apply(Event::AllDone);
+        assert_eq!(m.items.iter().map(|i| &i.path).collect::<Vec<_>>(), [&path, &after]);
+        assert_eq!(m.first_result(), Some(d.join("next.pdf").as_path()));
+        assert!(m.can_start());
         std::fs::remove_dir_all(d).unwrap();
     }
 
