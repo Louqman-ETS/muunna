@@ -28,7 +28,7 @@ jobs:
         run: |
           Get-WindowsFeature Server-Media-Foundation | Format-Table Name, InstallState
           Install-WindowsFeature Server-Media-Foundation | Format-List Success, RestartNeeded
-      - run: ./target/release/lab clips/clip.mp4 clips/turned.mov clips/hlg.mov
+      - run: ./target/release/lab clips/film.mp4 clips/clip.mp4
         working-directory: lab
         shell: bash
       - run: for f in out/*; do echo "FILE $(basename "$f") $(base64 < "$f" | tr -d '\r\n')"; done
