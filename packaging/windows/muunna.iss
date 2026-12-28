@@ -107,10 +107,29 @@ end;
 
 // File Explorer may be using the library of the short menu. A library in use can be renamed, not
 // replaced: so nothing of the user has to be closed.
+function InUse(Name: String): Boolean;
+var
+  F: TFileStream;
+begin
+  Result := False;
+  if FileExists(Name) then
+    try
+      F := TFileStream.Create(Name, fmOpenReadWrite or fmShareExclusive);
+      F.Free;
+    except
+      Result := True;
+    end;
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Name: String;
+  I: Integer;
 begin
+  // An update starts while the app is leaving: it gets the time to do so.
+  for I := 1 to 60 do
+    if Update and InUse(ExpandConstant('{app}\Muunna.exe')) then
+      Sleep(250);
   Name := ExpandConstant('{app}\muunna_shell');
   if FileExists(Name + '.dll') then
     RenameFile(Name + '.dll', Name + '.' + GetDateTimeString('yyyymmddhhnnss', #0, #0) + '.old');

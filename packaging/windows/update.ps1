@@ -58,17 +58,26 @@ Check 'the short menu is still there' ((Get-AppxPackage Muunna.Menu) -and (Test-
 $object = $null
 
 '--- installed when the window is closed'
-Old; Again; Remove-Item "$folder\ready.txt" -ErrorAction Ignore
-Start-Process $app
-Check 'downloaded again' (WaitFor { Test-Path "$folder\ready.txt" } 30)
-Quiet 'closing' 1 {
-    [void](WaitFor { (Get-Process Muunna)[0].MainWindowHandle -ne 0 })
-    (Get-Process Muunna)[0].CloseMainWindow()
-    $script:done = WaitFor { (Now) -eq $new } 60
+function Tell {
+    Get-Process Muunna*, *windows* -ErrorAction Ignore | ForEach-Object { "      runs: $($_.ProcessName) $($_.StartTime)" }
+    Get-ChildItem $folder | ForEach-Object { "      $($_.LastWriteTime.ToString('HH:mm:ss')) $($_.Name) $($_.Length)" }
+    if (Test-Path "$folder\tries.txt") { "      tries: $(Get-Content "$folder\tries.txt")" }
+    if (Test-Path "$folder\install.log") { Get-Content "$folder\install.log" | Select-Object -Last 45 | ForEach-Object { "      $_" } }
 }
-Check 'the new version is installed' $done
-Start-Sleep 5
-Check 'and nothing opens' (-not (Get-Process Muunna -ErrorAction Ignore))
+foreach ($i in 1..4) {
+    Old; Again; Remove-Item "$folder\ready.txt", "$folder\install.log" -ErrorAction Ignore
+    Start-Process $app
+    Check "downloaded again, $i" (WaitFor { Test-Path "$folder\ready.txt" } 30)
+    Quiet 'closing' 1 {
+        [void](WaitFor { (Get-Process Muunna)[0].MainWindowHandle -ne 0 })
+        $script:closed = (Get-Process Muunna)[0].CloseMainWindow()
+        $script:done = WaitFor { (Now) -eq $new } 40
+    }
+    Check "the new version is installed (closed: $closed)" $done
+    if (-not $done) { Tell }
+    Start-Sleep 5
+    Check 'and nothing opens' (-not (Get-Process Muunna -ErrorAction Ignore))
+}
 
 '--- closed before the end of the check'
 Old; Again; Remove-Item "$folder\ready.txt" -ErrorAction Ignore
