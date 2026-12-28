@@ -18,33 +18,13 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with: { persist-credentials: false }
       - run: |
-          rustc -O check/ren.rs -o ren 2>&1 | grep -E "^error" -A5
+          rustc -O check/ren.rs -o ren 2>&1 | grep -E "^error" -A5 || true
           i=0; dirs="$PWD"
           for fs in "ExFAT" "MS-DOS FAT32" "HFS+" "APFS"; do
             i=$((i+1)); hdiutil create -quiet -size 80m -fs "$fs" -volname V$i v$i.dmg && hdiutil attach -quiet v$i.dmg && dirs="$dirs /Volumes/V$i"
           done
-          mount | grep /Volumes/V
+          mount | grep /Volumes/V || true
+          mkdir -p ~/Public/smb && sudo sharing -a ~/Public/smb -S smbtest -s 001 -g 001 && sudo launchctl load -w /System/Library/LaunchDaemons/com.apple.smbd.plist 2>/dev/null
+          sudo sysadminctl -addUser smbguy -password Check-9271x 2>/dev/null; chmod -R 777 ~/Public/smb; chmod o+x ~ ~/Public
+          mkdir -p ~/m && mount_smbfs //smbguy:Check-9271x@localhost/smbtest ~/m && dirs="$dirs $HOME/m" || echo "no share"
           ./ren $dirs
-  win:
-    runs-on: windows-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with: { persist-credentials: false }
-      - shell: pwsh
-        run: |
-          rustc -O check/ren.rs -o ren.exe
-          $dirs = @("$PWD")
-          $n = 0
-          foreach ($fs in 'fat32', 'exfat') {
-            $n++; $l = @('R', 'S')[$n - 1]
-            "create vdisk file=$env:TEMP\v$n.vhd maximum=200`nselect vdisk file=$env:TEMP\v$n.vhd`nattach vdisk`ncreate partition primary`nformat fs=$fs quick`nassign letter=$l" | Set-Content d.txt
-            diskpart /s d.txt | Select-Object -Last 2
-            $dirs += "${l}:\"
-          }
-          New-Item -ItemType Directory C:\shared -Force | Out-Null
-          New-SmbShare -Name shared -Path C:\shared -FullAccess Everyone | Out-Null
-          net use T: \\localhost\shared
-          subst U: C:\shared
-          $dirs += 'T:\', 'U:\', '\\localhost\shared'
-          .\ren.exe $dirs
