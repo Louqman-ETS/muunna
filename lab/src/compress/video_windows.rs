@@ -20,6 +20,8 @@ pub struct System<'a> {
     stop: Stop<'a>,
     dir: TempDir,
     size: (u32, u32),
+    /// Size as it is seen: a phone held upright films on its side.
+    shown: (u32, u32),
     rate: (u32, u32),
     hevc: bool,
     audio: Option<(u32, u32)>,
@@ -45,7 +47,7 @@ fn file(p: &Path) -> windows::core::Result<StorageFile> {
 
 impl<'a> System<'a> {
     pub fn new(input: &'a Path, stop: Stop<'a>) -> Result<System<'a>> {
-        Ok(System { input, stop, dir: TempDir::new()?, size: (0, 0), rate: (30, 1), hevc: false, audio: None, seconds: 0.0, pieces: Vec::new() })
+        Ok(System { input, stop, dir: TempDir::new()?, size: (0, 0), shown: (0, 0), rate: (30, 1), hevc: false, audio: None, seconds: 0.0, pieces: Vec::new() })
     }
 
     fn bitrate(&self, step: u8) -> u32 {
@@ -99,7 +101,7 @@ impl<'a> System<'a> {
 
     /// Four pictures of a piece, spread over its length.
     fn pictures(&self, of: &Path, length: f64) -> Result<Vec<u8>> {
-        let (w, h) = self.size;
+        let (w, h) = self.shown;
         let run = || -> windows::core::Result<Vec<u8>> {
             let clip = MediaClip::CreateFromFileAsync(&file(of)?)?.join()?;
             let film = MediaComposition::new()?;
@@ -139,7 +141,6 @@ impl Engine for System<'_> {
             Ok((p.Video()?, p.Audio().ok(), p.GetAudioTracks().and_then(|t| t.Size()).unwrap_or(1), more))
         };
         let (video, audio, tracks, more) = ask().map_err(|_| Error::MissingTool("FFmpeg"))?;
-        println!("LAB  orientation {:?} props {}x{}", more.Orientation(), more.Width().unwrap_or(0), more.Height().unwrap_or(0));
         let read = || -> windows::core::Result<_> {
             let rate = video.FrameRate()?;
             Ok((
@@ -149,9 +150,10 @@ impl Engine for System<'_> {
                 video.Subtype()?.to_string_lossy().to_uppercase(),
                 more.Duration()?.duration as f64 / 1e7,
                 more.Bitrate()?,
+                more.Orientation().is_ok_and(|o| matches!(o.0, 90 | 270)),
             ))
         };
-        let (size, rate, bits, kind, seconds, all) = read().map_err(oops)?;
+        let (size, rate, bits, kind, seconds, all, turned) = read().map_err(oops)?;
         // Several languages, or the wide colours of some phones, would be lost on the way.
         if tracks > 1 || wide_colours(&video) {
             return Err(Error::MissingTool("FFmpeg"));
@@ -161,6 +163,7 @@ impl Engine for System<'_> {
         }
         // Whole blocks of two points: what the encoders of Windows take.
         self.size = (size.0 & !1, size.1 & !1);
+        self.shown = if turned { (self.size.1, self.size.0) } else { self.size };
         self.rate = if rate.0 == 0 || rate.1 == 0 { (30, 1) } else { rate };
         self.hevc = matches!(kind.as_str(), "HEVC" | "HVC1" | "HEV1" | "H265");
         self.audio = audio.and_then(|a| Some((a.SampleRate().ok()?, a.ChannelCount().ok()?))).filter(|a| a.0 > 0).map(|(r, c)| (if r == 44_100 { r } else { 48_000 }, c.clamp(1, 2)));
@@ -191,15 +194,18 @@ impl Engine for System<'_> {
         self.encode(&out, self.bitrate(step), Some((*start, *length)))?;
         let bytes = std::fs::metadata(&out)?.len();
         let new = self.pictures(&out, *length)?;
-        Ok((alike(old, &new, self.size.0 as usize, self.size.1 as usize), bytes))
+        Ok((alike(old, &new, self.shown.0 as usize, self.shown.1 as usize), bytes))
     }
 
     fn whole(&mut self, step: u8, out: &Path) -> Result<()> {
         self.encode(out, self.bitrate(step), None)?;
         // A file cut short must never pass for a light one.
         let made = file(out).and_then(|f| MediaClip::CreateFromFileAsync(&f)?.join()?.OriginalDuration()).map_err(oops)?.duration as f64 / 1e7;
-        println!("LAB  length {} made {made}", self.seconds);
-        if (made - self.seconds).abs() > 1.0f64.max(self.seconds * 0.01) { Err(Error::Other("Windows: incomplete video".into())) } else { Ok(()) }
+        if (made - self.seconds).abs() > 1.0f64.max(self.seconds * 0.01) {
+            return Err(Error::Other("Windows: incomplete video".into()));
+        }
+        // Windows leaves out when and where the video was taken.
+        super::mp4::carry(self.input, out)
     }
 }
 
