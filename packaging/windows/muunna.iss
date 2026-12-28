@@ -81,11 +81,12 @@ var
   Folder, Command: String;
   Code: Integer;
 begin
-  if (Step <> ssInstall) or not RegQueryStringValue(HKCU, Old, 'UninstallString', Command) then
+  // Setup closes the programs in use right after ssInstall: only then can their files go.
+  if (Step <> ssPostInstall) or not RegQueryStringValue(HKCU, Old, 'UninstallString', Command) then
     Exit;
   Folder := OldFile('');
   Exec(RemoveQuotes(Command), '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART', '', SW_HIDE, ewWaitUntilTerminated, Code);
-  // Files in use stay behind while the old app closes: tried again for ten seconds.
+  // Files in use stay behind while the old app closes: tried again for a while.
   if (Folder = '') or (Pos('kimia', Lowercase(Folder)) = 0) then
     Exit;
   for Code := 1 to 20 do begin
