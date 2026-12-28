@@ -124,7 +124,7 @@ fn cell(v: &Value) -> Cell {
         Value::Null => Cell::Empty,
         Value::Bool(b) => Cell::Bool(*b),
         // Beyond 15 digits a spreadsheet would silently round the number.
-        Value::Number(n) if n.to_string().len() > 16 && !n.is_f64() => Cell::Text(n.to_string()),
+        Value::Number(n) if !n.is_f64() && n.as_f64().is_some_and(|v| v.abs() >= 1e15) => Cell::Text(n.to_string()),
         Value::Number(n) => n.as_f64().map_or(Cell::Empty, Cell::Number),
         Value::String(s) => Cell::Text(s.clone()),
         v => Cell::Text(v.to_string()),
