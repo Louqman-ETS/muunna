@@ -211,7 +211,7 @@ impl<'a> hi::Device<'a> for Extract<'_> {
 }
 
 /// Photos become JPEG, drawings and transparent pictures become PNG.
-fn encode(data: hi::ImageData, alpha: Option<hi::LumaData>) -> Option<Vec<u8>> {
+pub(crate) fn encode(data: hi::ImageData, alpha: Option<hi::LumaData>) -> Option<Vec<u8>> {
     let (w, h) = (data.width(), data.height());
     let img: image::DynamicImage = match data {
         hi::ImageData::Rgb(d) => image::RgbImage::from_raw(w, h, d.data)?.into(),

@@ -12,6 +12,7 @@ pub mod format;
 pub mod image_conv;
 pub mod pdf;
 pub mod sheet;
+mod pdf_word;
 mod word;
 
 pub use convert::{Job, Options, Outcome, common_targets, convert, default_output, menu_targets, targets};

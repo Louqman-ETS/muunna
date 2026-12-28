@@ -62,3 +62,8 @@ inherits = "release"
 lto = false
 codegen-units = 16
 incremental = true
+
+# One addition to each: drawing only some parts of a page, and the name of every font.
+[patch.crates-io]
+hayro = { path = "vendor/hayro" }
+hayro-font = { path = "vendor/hayro-font" }

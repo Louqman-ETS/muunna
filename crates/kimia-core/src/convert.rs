@@ -1,7 +1,7 @@
 //! Which conversions exist, and how each one runs.
 
 use crate::doc::*;
-use crate::{Error, Fidelity, Format, Kind, Result, archive, data, external, image_conv, pdf, sheet, word};
+use crate::{Error, Fidelity, Format, Kind, Result, archive, data, external, image_conv, pdf, pdf_word, sheet, word};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -311,6 +311,17 @@ fn convert_inner(job: &Job, cancel: &AtomicBool) -> Result<Outcome> {
                 && let Some(b) = word_pdf(job, from)
             {
                 return one(b);
+            }
+            if from == Format::Pdf && to == Format::Docx {
+                let title = job.input.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+                let bytes = std::fs::read(&job.input)?;
+                let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| pdf_word::write(bytes, &title, &stop)));
+                match made {
+                    Ok(Ok(b)) => return one(b),
+                    Ok(Err(e @ (Error::Cancelled | Error::NoText))) => return Err(e),
+                    // Text without its places is better than nothing.
+                    _ => {}
+                }
             }
             let doc = read_document(job, from, &stop)?;
             check()?;

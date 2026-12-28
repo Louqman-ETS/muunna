@@ -5,7 +5,7 @@
 //! of Word, so that lines and pages break at the same places.
 
 mod draw;
-mod fonts;
+pub(crate) mod fonts;
 mod geometry;
 mod layout;
 mod model;
