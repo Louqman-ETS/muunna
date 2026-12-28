@@ -50,8 +50,7 @@ jobs:
       - run: ./packaging/windows/smoke.ps1
         shell: powershell
         timeout-minutes: 8
-      - if: ${{ !inputs.quick }}
-        run: |
+      - run: |
           cargo test --release --locked -p kimia-app --lib -- --ignored follows_github
           $env:KIMIA_AS = '0.0.1'
           cargo test --release --locked -p kimia-app --lib -- --ignored --nocapture private_repository
@@ -86,8 +85,7 @@ jobs:
           path: dist/Kimia-*-macos.dmg
       - run: ./packaging/macos/smoke.sh
         timeout-minutes: 8
-      - if: ${{ !inputs.quick }}
-        run: |
+      - run: |
           KIMIA_AS=0.0.1 cargo test --release --locked --target aarch64-apple-darwin -p kimia-app --lib -- --ignored --nocapture private_repository
           unset KIMIA_KEY
           ./packaging/macos/update.sh

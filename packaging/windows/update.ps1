@@ -72,17 +72,25 @@ Check 'the short menu is still there' ((Get-AppxPackage Kimia.Menu) -and (Test-P
 $object = $null
 
 '--- installed when the window is closed'
-Old; Again
+Old; Again; Remove-Item "$folder\ready.txt" -ErrorAction Ignore
 Start-Process $app
 Check 'downloaded again' (WaitFor { Test-Path "$folder\ready.txt" } 30)
-Start-Sleep 1
 Quiet 'closing' 1 {
+    [void](WaitFor { (Get-Process Kimia)[0].MainWindowHandle -ne 0 })
     (Get-Process Kimia)[0].CloseMainWindow()
     $script:done = WaitFor { (Now) -eq $new } 60
 }
 Check 'the new version is installed' $done
 Start-Sleep 5
 Check 'and nothing opens' (-not (Get-Process Kimia -ErrorAction Ignore))
+
+'--- closed before the end of the check'
+Old; Again; Remove-Item "$folder\ready.txt" -ErrorAction Ignore
+$w = Start-Process $app -PassThru
+[void](WaitFor { $w.Refresh(); $w.MainWindowHandle -ne 0 })
+[void]$w.CloseMainWindow()
+Check 'the new version is installed all the same' (WaitFor { (Now) -eq $new } 60)
+Start-Sleep 5
 
 '--- from the right-click menu only'
 Old; Again; Remove-Item "$folder\ready.txt" -ErrorAction Ignore

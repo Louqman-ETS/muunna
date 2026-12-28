@@ -63,6 +63,9 @@ define_class!(
 
     unsafe impl NSControlTextEditingDelegate for Window {}
 
+    // Being the delegate of the window also makes this object answer the menu bar.
+    unsafe impl NSWindowDelegate for Window {}
+
     unsafe impl NSTableViewDelegate for Window {
         #[unsafe(method_id(tableView:viewForTableColumn:row:))]
         fn cell(&self, _: &NSTableView, column: Option<&NSTableColumn>, row: isize) -> Option<Retained<NSView>> {
@@ -281,6 +284,7 @@ impl Window {
         // SAFETY: the signature of `init` is right.
         let this: Retained<Self> = unsafe { msg_send![super(this), init] };
         let _ = this.ivars().views.set(this.build());
+        this.views().window.setDelegate(Some(ProtocolObject::from_ref(&*this)));
         this.refresh();
         this.ask_updates(|| update::check(false), false);
         // Loading the fonts early makes the first PDF as quick as the next ones.

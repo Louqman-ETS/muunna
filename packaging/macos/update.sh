@@ -80,7 +80,7 @@ check "the Finder extension is still allowed" bash -c "pluginkit -m -i $id | gre
 check "without any question of the Keychain" bash -c '! pgrep -x SecurityAgent'
 
 echo "--- installed when the app is left"
-old; again
+old; again; rm -f "$folder/ready.txt"
 open -a $app
 check "downloaded again" wait_for test -f "$folder/ready.txt"
 sleep 1

@@ -306,13 +306,26 @@ pub fn install(reopen: bool) -> bool {
 
 /// Called once the window is closed.
 pub fn leave(reopen: bool) {
-    if !install(reopen) && reopen {
+    if install(reopen) {
+        return;
+    }
+    if reopen {
         system::reopen();
+    } else {
+        // Closed in the middle of a check or a download: another process finishes them.
+        start_background();
     }
 }
 
-/// `Kimia --update`: a background run after a conversion from the right-click menu.
+/// `Kimia --update`: a background run after a conversion from the right-click menu, or once the window is closed.
 pub fn background() {
+    // The process that started this one may still be leaving.
+    for _ in 0..50 {
+        if alone("update.lock").is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
     if check(false).is_ok() {
         install(false);
     }
