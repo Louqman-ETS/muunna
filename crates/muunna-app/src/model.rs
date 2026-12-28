@@ -77,13 +77,16 @@ impl Model {
         if self.running {
             return;
         }
-        // A finished batch makes room for the next one.
-        if self.finished() {
-            self.items.clear();
-        }
         let mut found = Vec::new();
         for p in paths {
             collect(&p, 0, &mut found);
+        }
+        if found.is_empty() {
+            return;
+        }
+        // A finished batch makes room for the next one.
+        if self.finished() {
+            self.items.clear();
         }
         for path in found {
             if self.items.iter().any(|i| i.path == path) || self.items.len() >= MOST {
@@ -325,6 +328,9 @@ mod tests {
         assert!(m.items.iter().all(|i| matches!(i.status, Status::Done(_))), "{:?}", m.items);
         assert!(d.join("a.docx").is_file() && d.join("b.docx").is_file());
         assert!(m.finished() && !m.can_start());
+        m.add([]);
+        assert_eq!(m.first_result(), Some(d.join("a.docx").as_path()));
+        assert_eq!(m.target, Some(Format::Docx));
         // The originals are intact.
         assert_eq!(std::fs::read_to_string(d.join("a.md")).unwrap(), "# Bonjour\n\ntexte");
         std::fs::remove_dir_all(d).unwrap();
