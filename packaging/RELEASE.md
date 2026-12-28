@@ -1,6 +1,10 @@
-## 0.1.1
-Windows : la fenêtre suit la souris sans retard, même avec une souris à haute fréquence. Rien ne change sur Mac, la 0.1.0 reste la bonne.
-*Windows: the window follows the mouse without delay, even at high polling rates. Nothing new on the Mac: 0.1.0 is still the one.*
+## 0.2.0
+**Word et PDF gardent la mise en page, dans les deux sens.**
+- Word vers PDF : mêmes pages, polices, tableaux, en-têtes, colonnes et images, sans avoir besoin de Word.
+- PDF vers Word : chaque ligne revient à sa place, dans un texte que l'on peut modifier. Les tableaux, listes, colonnes, en-têtes et numéros de page sont de vrais éléments Word.
+- Pas encore : les équations et les graphiques des fichiers Word.
+
+*Word and PDF keep the layout both ways: same pages, fonts, tables, headers, columns and pictures, and the text of a converted PDF stays editable. Equations and charts of Word files are not there yet.*
 
 Installez par-dessus la version précédente.
 

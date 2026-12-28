@@ -26,8 +26,31 @@ pub(crate) fn fonts() -> &'static FontStore {
         // weights made from it have no name in a PDF: other programs could not tell what is bold.
         s.extend(typst_kit::fonts::system().filter(|(p, _)| !p.path.file_name().is_some_and(|n| n.eq_ignore_ascii_case("seguivar.ttf"))));
         s.extend(typst_kit::fonts::embedded());
+        #[cfg(target_os = "macos")]
+        mac_fonts(&mut s);
         s
     })
+}
+
+/// Calibri and Cambria are the usual fonts of Word files, and a Mac only has them inside Word. Without
+/// Word, Carlito and Caladea take the same room, letter for letter.
+#[cfg(target_os = "macos")]
+fn mac_fonts(s: &mut FontStore) {
+    let inside = "Contents/Resources/DFonts";
+    let word = ["/Applications/Microsoft Word.app", "/Applications/Microsoft Excel.app", "/Applications/Microsoft PowerPoint.app"].iter().map(|a| std::path::Path::new(a).join(inside)).find(|p| p.is_dir());
+    if let Some(dir) = word {
+        s.extend(typst_kit::fonts::scan(&dir));
+    }
+    macro_rules! shipped {
+        ($($name:literal)*) => { [$(&include_bytes!(concat!("../../fonts/", $name, ".ttf"))[..]),*] };
+    }
+    let files = shipped!["Carlito-Regular" "Carlito-Bold" "Carlito-Italic" "Carlito-BoldItalic" "Caladea-Regular" "Caladea-Bold" "Caladea-Italic" "Caladea-BoldItalic"];
+    for data in files {
+        for font in Font::iter(Bytes::new(data)) {
+            let info = font.info().clone();
+            s.push((font, info));
+        }
+    }
 }
 
 /// Loads the fonts ahead of the first conversion.

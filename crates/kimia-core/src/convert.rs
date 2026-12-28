@@ -77,7 +77,7 @@ pub fn targets(from: Format) -> Vec<(Format, Fidelity)> {
     };
     match from {
         Format::Pdf => {
-            add(&[Format::Docx], Approximate);
+            add(&[Format::Docx], Rebuilt);
             add(&PAGES, Faithful);
             add(&DOCS, Approximate);
             add(&SHEETS, Approximate);

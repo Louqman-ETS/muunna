@@ -249,3 +249,86 @@ fn pages_become_pictures() {
     assert_eq!(png.get_pixel(5, 5).0, [255; 3]);
     assert!(png.pixels().filter(|p| p.0[0] < 80).count() > 2000);
 }
+
+/// A Word file made by hand: header, page number, title, list, table and two pages.
+fn word_file() -> Vec<u8> {
+    use std::io::Write;
+    let w = "xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"";
+    let p = |text: &str, props: &str, look: &str| format!("<w:p><w:pPr>{props}</w:pPr><w:r><w:rPr>{look}</w:rPr><w:t>{text}</w:t></w:r></w:p>");
+    let long = "Une phrase assez longue pour remplir plusieurs lignes de la page et montrer que les mots restent à leur place. ".repeat(5);
+    let mut body = p("Rapport de mesure", "<w:jc w:val=\"center\"/>", "<w:b/><w:color w:val=\"1F4E79\"/><w:sz w:val=\"36\"/>");
+    body += &p(&long, "<w:spacing w:after=\"160\" w:line=\"276\" w:lineRule=\"auto\"/><w:jc w:val=\"both\"/>", "");
+    body += &p(&long, "<w:ind w:left=\"720\"/>", "<w:i/>");
+    let cell = |t: &str| format!("<w:tc><w:tcPr><w:tcW w:w=\"3000\" w:type=\"dxa\"/></w:tcPr>{}</w:tc>", p(t, "", ""));
+    let edge = |s: &str| format!("<w:{s} w:val=\"single\" w:sz=\"4\" w:color=\"000000\"/>");
+    let edges: String = ["top", "left", "bottom", "right", "insideH", "insideV"].iter().map(|s| edge(s)).collect();
+    body += &format!("<w:tbl><w:tblPr><w:tblW w:w=\"6000\" w:type=\"dxa\"/><w:tblBorders>{edges}</w:tblBorders></w:tblPr><w:tblGrid><w:gridCol w:w=\"3000\"/><w:gridCol w:w=\"3000\"/></w:tblGrid><w:tr>{}{}</w:tr><w:tr>{}{}</w:tr></w:tbl>", cell("Produit"), cell("Prix"), cell("Clavier"), cell("49,90"));
+    body += &p("Deuxième page", "<w:pageBreakBefore/>", "<w:sz w:val=\"28\"/>");
+    body += &p(&long, "", "");
+    let xml = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>";
+    let rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    let parts = [
+        ("[Content_Types].xml", format!("{xml}<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/><Override PartName=\"/word/header1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml\"/></Types>")),
+        ("_rels/.rels", format!("{xml}<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"{rel}/officeDocument\" Target=\"word/document.xml\"/></Relationships>")),
+        ("word/_rels/document.xml.rels", format!("{xml}<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"{rel}/header\" Target=\"header1.xml\"/></Relationships>")),
+        ("word/header1.xml", format!("{xml}<w:hdr {w}><w:p><w:r><w:t xml:space=\"preserve\">Atelier, page </w:t></w:r><w:fldSimple w:instr=\" PAGE \"><w:r><w:t>1</w:t></w:r></w:fldSimple></w:p></w:hdr>")),
+        ("word/document.xml", format!("{xml}<w:document {w}><w:body>{body}<w:sectPr><w:headerReference w:type=\"default\" r:id=\"rId1\"/><w:pgSz w:w=\"12240\" w:h=\"15840\"/><w:pgMar w:top=\"1440\" w:right=\"1440\" w:bottom=\"1440\" w:left=\"1440\" w:header=\"720\" w:footer=\"720\" w:gutter=\"0\"/></w:sectPr></w:body></w:document>")),
+    ];
+    let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for (name, data) in parts {
+        z.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+        z.write_all(data.as_bytes()).unwrap();
+    }
+    z.finish().unwrap().into_inner()
+}
+
+/// The share of the ink of `a` that `b` has too, within a point or so.
+fn same_ink(a: &Path, b: &Path) -> f64 {
+    let (a, b) = (image::open(a).unwrap().to_luma8(), image::open(b).unwrap().to_luma8());
+    assert_eq!(a.dimensions(), b.dimensions());
+    let (w, h) = a.dimensions();
+    let (mut all, mut hit) = (0u32, 0u32);
+    for (x, y, p) in a.enumerate_pixels() {
+        if p.0[0] > 128 {
+            continue;
+        }
+        all += 1;
+        let near = (y.saturating_sub(3)..(y + 4).min(h)).any(|v| (x.saturating_sub(3)..(x + 4).min(w)).any(|u| b.get_pixel(u, v).0[0] < 160));
+        hit += u32::from(near);
+    }
+    hit as f64 / all.max(1) as f64
+}
+
+#[test]
+fn word_and_pdf_keep_the_layout_both_ways() {
+    let d = Dir::new("layout");
+    let docx = d.put("rapport.docx", word_file());
+    let pdf = d.run(&docx, Format::Pdf).unwrap();
+    let pages = |file: &Path, to: &str| -> Vec<PathBuf> {
+        let output = d.0.join(to).join("p.png");
+        std::fs::create_dir_all(output.parent().unwrap()).unwrap();
+        let job = Job { input: file.into(), output, to: Format::Png, options: Options::default() };
+        convert(&job, &AtomicBool::new(false)).unwrap().files
+    };
+    let first = pages(&pdf, "one");
+    assert_eq!(first.len(), 2, "a page break makes two pages");
+    let back = d.run(&pdf, Format::Docx).unwrap();
+    let again = {
+        let p = d.0.join("retour.docx");
+        std::fs::copy(&back, &p).unwrap();
+        d.run(&p, Format::Pdf).unwrap()
+    };
+    let second = pages(&again, "two");
+    assert_eq!(second.len(), 2, "the pages survive the way back");
+    for (a, b) in first.iter().zip(&second) {
+        let (x, y) = (same_ink(a, b), same_ink(b, a));
+        assert!(x > 0.93 && y > 0.93, "same look: {x:.3} {y:.3}");
+    }
+    // Real paragraphs, a real table and a real header.
+    let mut z = zip::ZipArchive::new(std::io::Cursor::new(std::fs::read(&back).unwrap())).unwrap();
+    let mut part = |name: &str| std::io::read_to_string(z.by_name(name).unwrap()).unwrap();
+    let body = part("word/document.xml");
+    assert!(body.matches("<w:tr>").count() == 2 && body.contains("w:jc w:val=\"both\""), "table and justified text");
+    assert!(body.matches("Une phrase assez longue").count() == 15, "whole paragraphs");
+    assert!(part("word/header1.xml").contains(" PAGE "), "the number of the page is a field");
+}

@@ -41,6 +41,7 @@ Corporation, distributed under the Microsoft Software License Terms of these pac
 https://www.nuget.org/packages/Microsoft.WindowsAppSDK.Runtime
 https://www.nuget.org/packages/Microsoft.Web.WebView2
 """)
+texts[(root / "crates/kimia-core/fonts/LICENSE.txt").read_text("utf-8").strip()].add("the fonts Carlito and Caladea (macOS version)")
 for text, users in sorted(texts.items(), key=lambda x: sorted(x[1])):
     out += [line, "Used by: " + ", ".join(sorted(users)), line, text, ""]
 (root / "THIRD-PARTY-NOTICES.txt").write_text("\n".join(out), "utf-8")

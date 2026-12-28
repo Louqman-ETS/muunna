@@ -19,7 +19,7 @@ the result appears next to the original, which is never modified.
 | From | To |
 |---|---|
 | Markdown, Word (docx), OpenDocument (odt), HTML, EPUB, RTF, text | each other, PDF, PNG, JPEG, WebP |
-| PDF | PNG, JPEG, WebP; Word and the other documents, *approximate* |
+| PDF | Word, with the same look; PNG, JPEG, WebP; the other documents, *approximate* |
 | PowerPoint (pptx) | PDF; text and pictures to the other documents, *approximate* |
 | Excel (xlsx, xls, xlsb), ods, csv, tsv | each other (xls and xlsb are read only), PDF, JSON, YAML, Word, HTML, Markdown |
 | JSON, YAML, TOML | each other, spreadsheets |
@@ -28,8 +28,11 @@ the result appears next to the original, which is never modified.
 | mp3, m4a, wav, flac, ogg, opus, aiff, mp4, mov, mkv, webm, avi | each other, with [FFmpeg](https://ffmpeg.org) installed |
 | doc, ppt, odp | PDF and documents, with [LibreOffice](https://www.libreoffice.org) installed |
 
-*Approximate*: a PDF holds letters placed on a page, not paragraphs. Kimia rebuilds the text, headings, lists,
-tables and pictures, but not the exact layout. Text inside a scan is not recognised.
+**Word to PDF** keeps the pages, fonts, tables, headers and pictures, without Word on the computer.
+**PDF to Word** places every line where it was, in text that can be edited: paragraphs, lists, tables, columns,
+headers with page numbers, links. What Word cannot hold (drawings, turned text) becomes a picture at the same
+place. *Approximate* results keep the text, headings, lists, tables and pictures, not the exact layout.
+Not there yet: equations and charts of Word files, and reading the text of a scan.
 
 ## The right-click menu
 
@@ -63,13 +66,14 @@ Needs [Rust](https://rustup.rs) 1.95 or later.
 
 | Crate | Role |
 |---|---|
-| `kimia-core` | the engine: each reader builds one document model, each writer reads it |
+| `kimia-core` | the engine: each reader builds one document model, each writer reads it; Word and PDF have a layout engine of their own |
 | `kimia-cli` | the `kimia` command |
 | `kimia-app` | the window, for macOS (AppKit) and Windows (WinUI 3) |
 | `kimia-finder` | the Finder extension |
 | `kimia-shell` | the short menu of Windows 11 |
 
-The libraries used are listed in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).
+The libraries used are listed in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt). `vendor/` holds two of them,
+hayro and hayro-font, each with one small addition named at the top of its `Cargo.toml`.
 
 ---
 
@@ -91,5 +95,7 @@ et dans le menu court si la case est cochée à la fin de l'installation. macOS 
 de suite ; pour le sous-menu *Convertir*, autoriser l'extension Kimia dans *Réglages
 Système › Général › Ouverture et extensions* ; l'app a un bouton qui ouvre cette page.
 
-**PDF vers Word** donne un résultat approximatif : le texte, les titres, les listes, les tableaux et les images sont
-reconstruits, pas la mise en page exacte. Le texte d'un scan n'est pas reconnu.
+**Word et PDF.** Word vers PDF garde les pages, les polices, les tableaux, les en-têtes et les images, sans avoir Word.
+PDF vers Word remet chaque ligne à sa place, dans un texte modifiable : paragraphes, listes, tableaux, colonnes,
+en-têtes avec numéro de page, liens. Ce que Word ne sait pas contenir (dessins, texte tourné) devient une image au
+même endroit. Pas encore : les équations et les graphiques des fichiers Word, et la lecture du texte d'un scan.

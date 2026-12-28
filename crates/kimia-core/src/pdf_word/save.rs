@@ -71,6 +71,8 @@ struct Writer<'a> {
     lists: Vec<List>,
     drawings: usize,
     base: Look,
+    /// Pictures that the file shows.
+    used: std::cell::RefCell<std::collections::BTreeSet<usize>>,
 }
 
 fn roman(s: &str) -> Option<u64> {
@@ -267,10 +269,12 @@ impl Writer<'_> {
     }
 
     fn image(&self, w: What) -> Option<usize> {
-        match w {
+        let id = match w {
             What::Image(i) => Some(i),
             What::Fig(i) => self.page.figs[i].pic,
-        }
+        };
+        self.used.borrow_mut().extend(id);
+        id
     }
 
     fn float(&mut self, f: &Float, out: &mut String) {
@@ -415,7 +419,7 @@ pub fn save(book: &Book, layout: &Layout, title: &str) -> Result<Vec<u8>> {
     let base = looks.into_iter().max_by_key(|(k, n)| (*n, k.1)).map_or(("Calibri", 22), |l| l.0);
     let base = Look { family: base.0.into(), size: base.1.max(2), scale: 100, ..Default::default() };
     let empty = Page::default();
-    let mut w = Writer { book, page: layout.pages.first().unwrap_or(&empty), links: Vec::new(), lists: Vec::new(), drawings: 0, base: base.clone() };
+    let mut w = Writer { book, page: layout.pages.first().unwrap_or(&empty), links: Vec::new(), lists: Vec::new(), drawings: 0, base: base.clone(), used: Default::default() };
 
     // One section for the pages that share their format, their columns and their headers.
     struct Section {
@@ -542,7 +546,8 @@ pub fn save(book: &Book, layout: &Layout, title: &str) -> Result<Vec<u8>> {
     pkg.add("docProps/core.xml", format!("{XML}<cp:coreProperties xmlns:cp=\"http://schemas.openxmlformats.org/package/2006/metadata/core-properties\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:dcterms=\"http://purl.org/dc/terms/\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"><dc:title>{}</dc:title><dc:creator>{}</dc:creator><dcterms:created xsi:type=\"dcterms:W3CDTF\">{}</dcterms:created></cp:coreProperties>",
         escape(w.book.title.as_deref().unwrap_or(title)), escape(w.book.author.as_deref().unwrap_or("")), epub::now_iso()).as_bytes())?;
     let mut shared = String::new();
-    for (i, p) in book.images.iter().enumerate() {
+    for i in w.used.borrow().iter().copied() {
+        let p = &book.images[i];
         let _ = write!(shared, "<Relationship Id=\"rImg{i}\" Type=\"{REL}/image\" Target=\"media/image{}.{}\"/>", i + 1, p.ext);
         pkg.add(&format!("word/media/image{}.{}", i + 1, p.ext), &p.data)?;
     }

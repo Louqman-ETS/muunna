@@ -366,6 +366,86 @@ impl<'a> hi::Device<'a> for Eye<'_> {
     }
 }
 
+/// The drawings and photos of a scanned page: what is inked and holds no recognised word.
+fn cuttings(whole: &Picture, at: Rect, words: &[Letter]) -> Vec<(Rect, Picture)> {
+    const CELL: f64 = 6.0;
+    let Ok(img) = image::load_from_memory(&whole.data) else { return Vec::new() };
+    let gray = img.to_luma8();
+    let (kx, ky) = (img.width() as f64 / at.width(), img.height() as f64 / at.height());
+    let (cols, rows) = ((at.width() / CELL).ceil() as usize, (at.height() / CELL).ceil() as usize);
+    if cols * rows == 0 || cols * rows > 200_000 {
+        return Vec::new();
+    }
+    // Share of dark points in every cell.
+    let mut ink = vec![false; cols * rows];
+    for r in 0..rows {
+        for c in 0..cols {
+            let (x0, y0) = ((c as f64 * CELL * kx) as u32, (r as f64 * CELL * ky) as u32);
+            let (x1, y1) = ((((c + 1) as f64 * CELL * kx) as u32).min(img.width()), (((r + 1) as f64 * CELL * ky) as u32).min(img.height()));
+            let (mut dark, mut all) = (0, 0);
+            for y in (y0..y1).step_by(2) {
+                for x in (x0..x1).step_by(2) {
+                    dark += u32::from(gray.get_pixel(x, y).0[0] < 140);
+                    all += 1;
+                }
+            }
+            ink[r * cols + c] = dark * 14 > all.max(1);
+        }
+    }
+    for l in words {
+        let (x0, x1) = ((l.x0 - at.x0 - 2.0) / CELL, (l.x1 - at.x0 + 2.0) / CELL);
+        let (y0, y1) = ((l.y - at.y0 - 1.1 * l.size) / CELL, (l.y - at.y0 + 0.4 * l.size) / CELL);
+        for r in y0.floor().max(0.0) as usize..(y1.ceil().max(0.0) as usize).min(rows) {
+            for c in x0.floor().max(0.0) as usize..(x1.ceil().max(0.0) as usize).min(cols) {
+                ink[r * cols + c] = false;
+            }
+        }
+    }
+    let mut out = Vec::new();
+    let mut seen = vec![false; ink.len()];
+    for start in 0..ink.len() {
+        if !ink[start] || seen[start] {
+            continue;
+        }
+        let (mut c0, mut c1, mut r0, mut r1, mut n) = (cols, 0, rows, 0, 0);
+        let mut todo = vec![start];
+        seen[start] = true;
+        while let Some(i) = todo.pop() {
+            let (r, c) = (i / cols, i % cols);
+            (c0, c1, r0, r1, n) = (c0.min(c), c1.max(c), r0.min(r), r1.max(r), n + 1);
+            for y in r.saturating_sub(2)..(r + 3).min(rows) {
+                for x in c.saturating_sub(2)..(c + 3).min(cols) {
+                    let k = y * cols + x;
+                    if ink[k] && !seen[k] {
+                        seen[k] = true;
+                        todo.push(k);
+                    }
+                }
+            }
+        }
+        let (w, h) = ((c1 - c0 + 1) as f64 * CELL, (r1 - r0 + 1) as f64 * CELL);
+        // Shadows along the edges and specks of dust stay out.
+        let edge = c0 == 0 || r0 == 0 || c1 + 1 == cols || r1 + 1 == rows;
+        let full = n as f64 * CELL * CELL / (w * h);
+        if w < 40.0 || h < 40.0 || full < 0.3 || (edge && (w < 90.0 || h < 90.0)) || w * h > 0.9 * at.area() {
+            continue;
+        }
+        let r = Rect::new(at.x0 + c0 as f64 * CELL, at.y0 + r0 as f64 * CELL, at.x0 + c0 as f64 * CELL + w, at.y0 + r0 as f64 * CELL + h).intersect(at);
+        let (x, y) = (((r.x0 - at.x0) * kx) as u32, ((r.y0 - at.y0) * ky) as u32);
+        let cut = img.crop_imm(x, y, (r.width() * kx) as u32, (r.height() * ky) as u32);
+        let mut png = std::io::Cursor::new(Vec::new());
+        if cut.width() > 0 && cut.height() > 0 && cut.write_to(&mut png, image::ImageFormat::Png).is_ok() {
+            out.push((r, Picture { width: cut.width(), height: cut.height(), data: Arc::new(png.into_inner()), ext: "png" }));
+        }
+    }
+    if out.len() > 12 { Vec::new() } else { out }
+}
+
+/// Word knows no page above 22 inches: larger ones are made smaller.
+fn fit(w: f32, h: f32) -> f64 {
+    (1584.0 / w.max(h) as f64).min(1.0)
+}
+
 /// Character recognition guesses a size for every word: the lines of a text get the same one.
 fn even(v: &mut [Letter], font: usize) {
     let mut count: HashMap<u32, usize> = HashMap::new();
@@ -415,11 +495,13 @@ pub fn scan(file: &Pdf, cancelled: &(dyn Fn() -> bool + Sync)) -> Result<Book> {
             return Err(Error::Cancelled);
         }
         let (w, h) = page.render_dimensions();
-        let area = Rect::new(0.0, 0.0, w as f64, h as f64);
-        let transform = page.initial_transform(true).to_kurbo();
+        let f = fit(w, h);
+        let (w, h) = (w as f64 * f, h as f64 * f);
+        let area = Rect::new(0.0, 0.0, w, h);
+        let transform = Affine::scale(f) * page.initial_transform(true).to_kurbo();
         let mut ctx = hi::Context::new(transform, area, &cache, page.xref(), hi::InterpreterSettings::default());
         let mut eye = Eye {
-            sheet: Sheet { w: w as f64, h: h as f64, ..Default::default() },
+            sheet: Sheet { w, h, ..Default::default() },
             fonts: &mut book.fonts,
             images: &mut book.images,
             seen: &mut seen,
@@ -441,7 +523,14 @@ pub fn scan(file: &Pdf, cancelled: &(dyn Fn() -> bool + Sync)) -> Result<Book> {
         let hidden = sheet.glyphs.iter().filter(|g| g.hidden).count();
         if hidden * 2 > sheet.glyphs.len() && hidden > 60 {
             // A scan that already went through character recognition: the text replaces the picture.
-            sheet.pics.retain(|p| p.r.area() < 0.7 * area.area());
+            let (whole, small): (Vec<Pic>, Vec<Pic>) = sheet.pics.drain(..).partition(|p| p.r.area() >= 0.7 * area.area());
+            sheet.pics = small;
+            for p in whole {
+                for (r, picture) in cuttings(&book.images[p.id], p.r, &sheet.glyphs) {
+                    book.images.push(picture);
+                    sheet.pics.push(Pic { r, id: book.images.len() - 1, op: p.op });
+                }
+            }
             let font = FontInfo { serif: true, ..Default::default() };
             let id = book.fonts.iter().position(|f| *f == font).unwrap_or_else(|| {
                 book.fonts.push(font);
@@ -484,9 +573,12 @@ pub fn backgrounds(file: &Pdf, book: &mut Book, layout: &mut Layout, cancelled: 
             }
             let page = &file.pages()[i];
             let (w, h) = page.render_dimensions();
-            let k = k.min(8000.0 / w.max(h) as f64);
+            let f = fit(w, h);
+            let zoom = (k * f).min(8000.0 / w.max(h) as f64);
             let cache = hayro::RenderCache::new();
-            let pix = hayro::render_some(page, &cache, &hi::InterpreterSettings::default(), k as f32, &|n| ops.contains(&n));
+            let pix = hayro::render_some(page, &cache, &hi::InterpreterSettings::default(), zoom as f32, &|n| ops.contains(&n));
+            // From the places in the Word page to the points of the picture.
+            let k = zoom / f;
             let (pw, ph) = (pix.width() as u32, pix.height() as u32);
             let data = pix.data();
             let plain = |v: u8, a: u8| if a == 0 { 0 } else { ((v as u32 * 255 + a as u32 / 2) / a as u32).min(255) as u8 };

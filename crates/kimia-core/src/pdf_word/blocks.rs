@@ -389,6 +389,8 @@ pub struct Maker<'a> {
     pub marks: Marks,
     /// The usual distance between lines, for a size of 1.
     pub usual: f64,
+    /// Every distance that comes back on the page.
+    pub steps: Vec<f64>,
     pub body: f64,
     /// Numbers equal to this one are the number of the page.
     pub number: Option<i64>,
@@ -441,13 +443,28 @@ impl Maker<'_> {
             let (a, b) = (l.x0 - col.0, col.1 - l.x1);
             l.segs.len() == 1 && a > 0.04 * width && (a - b).abs() < 0.012 * width + 1.0
         };
+        // Where the lines of this column were broken: the place that explains most of them.
+        let pairs: Vec<(f64, f64)> = lines
+            .windows(2)
+            .filter(|w| {
+                let step = w[1].y - w[0].y;
+                w[0].segs.len() == 1 && w[1].segs.len() == 1 && (w[0].size - w[1].size).abs() < 0.3 && step > 0.0 && step < 2.6 * w[1].size && !is_centered(&w[0])
+            })
+            .map(|w| (w[0].x1, w[0].x1 + w[1].first_word() + 0.25 * w[1].size))
+            .collect();
+        let limit = pairs
+            .iter()
+            .map(|p| (pairs.iter().filter(|q| q.0 <= p.0 + 0.8 && p.0 + 0.8 < q.1).count(), p.0))
+            .max_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)))
+            .filter(|b| b.0 >= 3 && b.0 * 4 >= pairs.len() && b.1 > col.0 + 0.55 * width)
+            .map(|b| b.1 + 0.8);
         // Right edge of the lines around, when they stop before the edge of the column.
         let edges: Vec<f64> = (0..lines.len())
             .map(|i| {
                 let l = &lines[i];
                 let like = |a: &Line, b: &Line| {
                     let p = b.y - a.y;
-                    a.segs.len() == 1 && b.segs.len() == 1 && (a.size - b.size).abs() < 0.3 && p > 0.0 && p < 1.25 * self.usual * a.size.max(b.size) && (a.x0 - b.x0).abs() < 4.0 * a.size
+                    a.segs.len() == 1 && b.segs.len() == 1 && (a.size - b.size).abs() < 0.3 && p > 0.0 && (p < 1.25 * self.usual * a.size.max(b.size) || self.steps.iter().any(|s| (s - p / b.size).abs() < 0.03)) && (a.x0 - b.x0).abs() < 4.0 * a.size
                 };
                 let mut a = i;
                 while a > 0 && like(&lines[a - 1], &lines[a]) {
@@ -460,7 +477,11 @@ impl Maker<'_> {
                 let run = &lines[a..=b];
                 let r = run.iter().map(|l| l.x1).fold(f64::MIN, f64::max);
                 let full = run.windows(2).filter(|w| r - w[0].x1 < w[1].first_word() + 0.3 * l.size).count();
-                if run.len() >= 4 && full * 4 >= (run.len() - 1) * 3 { r } else { col.1.max(r) }
+                if run.len() >= 4 && full * 4 >= (run.len() - 1) * 3 {
+                    r
+                } else {
+                    limit.filter(|e| r <= *e).unwrap_or(col.1.max(r))
+                }
             })
             .collect();
         let starts: Vec<(f64, f64)> = lines.iter().map(|l| (l.x0, l.y)).collect();
@@ -468,11 +489,12 @@ impl Maker<'_> {
             let m = mark(&l);
             let join = out.last().is_some_and(|g| {
                 let p = g.lines.last().unwrap();
-                let first = &g.lines[0];
                 if l.segs.len() > 1 || m.is_some() {
                     return false;
                 }
-                if p.segs.len() > 1 && !(g.lines.len() == 1 && p.segs.len() == 2 && g.hang.is_some()) {
+                // A term and its explanation, that goes on under itself.
+                let label = g.lines.len() == 1 && p.segs.len() == 2 && (l.x0 - p.segs[1].x0).abs() < 0.12 * l.size + 0.3;
+                if p.segs.len() > 1 && !label && !(g.lines.len() == 1 && p.segs.len() == 2 && g.hang.is_some()) {
                     return false;
                 }
                 let size = p.size.max(l.size);
@@ -480,19 +502,22 @@ impl Maker<'_> {
                     return false;
                 }
                 // A larger word pushes its line down.
-                let step = l.y - p.y - 1.1 * (l.tall() - l.size);
+                let step = (l.y - p.y) * l.size / l.tall();
                 if step < 0.5 * size {
                     return false;
                 }
                 let tol = 0.045 * size + 0.15;
                 if g.lines.len() >= 2 {
-                    let extra: f64 = g.lines[1..].iter().map(|l| 1.1 * (l.tall() - l.size)).sum();
-                    let usual = (p.y - first.y - extra) / (g.lines.len() - 1) as f64;
-                    if (step - usual).abs() > tol.max(0.06 * usual) + 0.35 * (l.tall() - l.size + p.tall() - p.size) {
+                    let usual = g.lines.windows(2).map(|w| (w[1].y - w[0].y) * w[1].size / w[1].tall()).sum::<f64>() / (g.lines.len() - 1) as f64;
+                    if (step - usual).abs() > tol.max(0.06 * usual) + 0.45 * (l.tall() - l.size + p.tall() - p.size) {
                         return false;
                     }
-                } else if step > 1.12 * self.usual * size {
-                    return false;
+                } else if step > 1.12 * self.usual * size && (l.y - p.y > 1.2 * self.usual * l.tall().max(p.tall()) || l.tall().max(p.tall()) < 1.1 * size) && !self.steps.iter().any(|s| (s - step / size).abs() < 0.03) {
+                    // Wider lines than usual: the next one keeps the same distance.
+                    let same = starts.get(i + 1).is_some_and(|n| (n.1 - l.y - step).abs() < tol && (n.0 - l.x0).abs() < 1.0);
+                    if !same || step > 2.6 * size {
+                        return false;
+                    }
                 }
                 let (a, b) = (self.whole_look(p), self.whole_look(&l));
                 if a != b && (a.0 != b.0) && g.lines.len() == 1 && (a.0 || b.0) {
@@ -508,6 +533,13 @@ impl Maker<'_> {
                     return false;
                 }
                 let near = |a: f64, b: f64| (a - b).abs() < 0.12 * size + 0.3;
+                if label {
+                    return true;
+                }
+                // Lines set to the right or to the middle, however long.
+                if g.hang.is_none() && !near(l.x0, p.x0) && ((l.x1 - p.x1).abs() < 0.6 || (middle(&l) - middle(p)).abs() < 0.5) {
+                    return true;
+                }
                 if let Some(h) = g.hang {
                     return near(l.x0, h) || (g.lines.len() > 1 && near(l.x0, g.lines[1].x0));
                 }
@@ -521,7 +553,12 @@ impl Maker<'_> {
                 }
             });
             if join {
-                out.last_mut().unwrap().lines.push(l);
+                let g = out.last_mut().unwrap();
+                let p = &g.lines[g.lines.len() - 1];
+                if g.lines.len() == 1 && (l.x0 - p.x0).abs() > 1.0 && (middle(&l) - middle(p)).abs() < 0.5 {
+                    g.centered = true;
+                }
+                g.lines.push(l);
             } else {
                 let beside = |j: Option<usize>| j.and_then(|j| starts.get(j)).is_some_and(|s| (s.0 - l.x0).abs() < 0.6 && (s.1 - l.y).abs() < 2.5 * l.size);
                 let centered = is_centered(&l) && !beside(i.checked_sub(1)) && !beside(Some(i + 1));
@@ -651,7 +688,7 @@ impl Maker<'_> {
         let tol = 0.9;
         let lines = &g.lines;
         // Alignment.
-        let single = lines.iter().all(|l| l.segs.len() == 1) || (m.is_some() && lines[0].segs.len() == 2);
+        let single = lines.iter().skip(1).all(|l| l.segs.len() == 1) && (lines[0].segs.len() == 1 || (lines[0].segs.len() == 2 && (m.is_some() || n > 1)));
         let lefts = spread(lines.iter().skip(1).map(|l| l.x0));
         let rights = spread(lines.iter().take(n - 1).map(|l| l.x1));
         let middles = spread(lines.iter().map(|l| (l.x0 + l.x1) / 2.0));
@@ -1689,8 +1726,16 @@ fn page(sheet: &Sheet, p: &mut Prep, run: &Run, edge: (f64, f64), fonts: &mut Fo
     steps.sort_by(f64::total_cmp);
     // The first step that comes back often enough.
     let usual = steps.iter().copied().find(|s| steps.iter().filter(|t| (*t - s).abs() < 0.04).count() * 5 >= steps.len().max(5)).or(steps.first().copied()).unwrap_or(1.2).clamp(1.05, 2.2) + 0.02;
+    // Distances between full lines that come back.
+    let mut often: Vec<f64> = Vec::new();
+    for t in &steps {
+        let n = steps.iter().filter(|u| (*u - t).abs() < 0.02).count();
+        if n >= 3 && n * 12 >= steps.len() && *t < 2.6 && often.last().is_none_or(|l| t - l > 0.02) {
+            often.push(*t);
+        }
+    }
     out.number = number;
-    let mut mk = Maker { fonts, families, infos, marks: std::mem::take(&mut p.marks), usual, body, number: out.number };
+    let mut mk = Maker { fonts, families, infos, marks: std::mem::take(&mut p.marks), usual, steps: often, body, number: out.number };
     let to_line = |v: &Vec<Vec<Seg>>| v.iter().map(|r| Line::new(r.clone())).collect::<Vec<_>>();
     let mut grids: Vec<Option<tables::Raw>> = std::mem::take(&mut p.grids).into_iter().map(Some).collect();
     let mut marks = Marked::default();
