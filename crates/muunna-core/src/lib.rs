@@ -4,6 +4,7 @@
 //! writer consumes it, so adding one format opens all its pairs at once.
 
 pub mod archive;
+pub mod compress;
 pub mod convert;
 pub mod data;
 pub mod doc;
@@ -30,6 +31,8 @@ pub enum Error {
     Invalid(String),
     #[error("this PDF is protected by a password")]
     Encrypted,
+    #[error("this file is signed: any change would break its signature")]
+    Signed,
     #[error("no text found: the PDF is probably a scan")]
     NoText,
     #[error("no table found in this file")]
