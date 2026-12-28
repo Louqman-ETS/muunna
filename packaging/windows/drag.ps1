@@ -19,6 +19,8 @@ public static class Drag {
     [DllImport("user32.dll")] static extern bool SystemParametersInfo(uint a, uint b, IntPtr c, uint d);
     [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int w, int t, uint f);
     [DllImport("user32.dll")] static extern void mouse_event(uint f, int x, int y, uint d, UIntPtr e);
+    [StructLayout(LayoutKind.Sequential)] struct Input { public uint Type; public int X, Y; public uint Data, Flags, Time; public UIntPtr Extra; }
+    [DllImport("user32.dll")] static extern uint SendInput(uint n, Input[] i, int size);
     [DllImport("user32.dll")] static extern int GetSystemMetrics(int i);
     [DllImport("winmm.dll")] static extern uint timeBeginPeriod(uint ms);
     public static IntPtr Find(string title) {
@@ -46,13 +48,18 @@ public static class Drag {
         const double speed = 2 * Math.PI * 1.5, radius = 100; // 1.5 turns a second, 942 pixels a second
         var t = Stopwatch.StartNew();
         var sender = new Thread(() => {
-            long next = 0; double every = (double)Stopwatch.Frequency / rate;
+            int n = Math.Max(1, rate / 1000); var batch = new Input[n]; int size = Marshal.SizeOf(typeof(Input));
+            long next = 0; double every = (double)Stopwatch.Frequency / rate * n;
             while (!done) {
                 while (t.ElapsedTicks < next * every) { if (rate < 500) Thread.Sleep(0); }
-                double a = t.Elapsed.TotalSeconds * speed;
-                int x = (int)(cx + radius * Math.Cos(a)), y = (int)(cy + 0.5 * radius * Math.Sin(a));
-                mouse_event(0x8001, (int)((x + .5) * 65536 / sw), (int)((y + .5) * 65536 / sh), 0, UIntPtr.Zero);
-                sent++; next = (long)(t.ElapsedTicks / every) + 1;
+                double now = t.Elapsed.TotalSeconds;
+                for (int k = 0; k < n; k++) {
+                    double a = (now + (double)(k - n + 1) / rate) * speed;
+                    int x = (int)(cx + radius * Math.Cos(a)), y = (int)(cy + 0.5 * radius * Math.Sin(a));
+                    batch[k].X = (int)((x + .5) * 65536 / sw); batch[k].Y = (int)((y + .5) * 65536 / sh); batch[k].Flags = 0x8001 | 0x2000; // absolute, not merged
+                }
+                SendInput((uint)n, batch, size);
+                sent += n; next = (long)(t.ElapsedTicks / every) + 1;
             }
         }); sender.Start();
         Rect last = r; double since = 0; var points = new List<KeyValuePair<double, Pt>>();
