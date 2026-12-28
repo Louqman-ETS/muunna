@@ -97,6 +97,30 @@ $app/Contents/MacOS/Muunna --update
 check "is never installed" [ "$(now)" = 0.0.1 ]
 tail -4 dist/server.txt
 log show --last 4m --style compact --predicate 'eventMessage CONTAINS[c] "muunna" AND (eventMessage CONTAINS "kTCCServiceSystemPolicyAppBundles" OR eventMessage CONTAINS "prevented")' | tail -8 | cut -c1-300
+
+# The version people have today: its published disk image, then the same program looking at the local server.
+last=$(git ls-remote --tags --sort=-v:refname origin 'v*' | sed 's|.*/||' | grep -E '^v[0-9.]+$' | grep -vx "v$version" | head -1)
+echo "--- from the last release, $last"
+curl -fsSL -o /tmp/last.dmg "https://github.com/Louqman-ETS/muunna/releases/download/$last/Muunna-${last#v}-macos.dmg"
+hdiutil attach -quiet -nobrowse -mountpoint /tmp/last /tmp/last.dmg
+rm -rf /tmp/old.app; ditto /tmp/last/Muunna.app /tmp/old.app; hdiutil detach -quiet /tmp/last
+git fetch --quiet --depth 1 origin tag "$last" && git worktree add --quiet dist/last "$last"
+MUUNNA_API=http://127.0.0.1:8127 MACOSX_DEPLOYMENT_TARGET=11.0 \
+  cargo build --release --locked --manifest-path dist/last/Cargo.toml --target-dir target --target "$target" -p muunna-app --bin muunna-app
+check "it can be built" [ $? = 0 ]
+cp "target/$target/release/muunna-app" /tmp/old.app/Contents/MacOS/Muunna
+codesign --force --sign - /tmp/old.app
+old; again; rm -f "$folder/ready.txt"; serve
+check "the published $last is installed" [ "v$(now)" = "$last" ]
+open -a $app
+check "the new version is downloaded" wait_for test -f "$folder/ready.txt"
+sleep 1
+osascript -e 'tell application "Muunna" to quit'
+check "$last becomes $version when it is left" wait_for is_new
+sleep 2
+rm -f /tmp/last.md /tmp/last.pdf; cp samples/guide.md /tmp/last.md
+open 'muunna://convert?to=pdf&file=/tmp/last.md'
+check "and it converts" wait_for test -f /tmp/last.pdf
 kill $server
 echo "$bad failed"
 exit $bad
