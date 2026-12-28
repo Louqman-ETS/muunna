@@ -1,1 +1,60 @@
-fn main(){}
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
+use kimia_core::Format;
+use std::path::PathBuf;
+
+#[cfg(target_os = "macos")]
+mod mac;
+#[cfg(windows)]
+mod win;
+
+/// How the app was started.
+enum Start {
+    /// `Kimia [files]`: open the window.
+    Window(Vec<PathBuf>),
+    /// `Kimia --convert pdf files`: convert without a window, from the right-click menu.
+    Quiet(Format, Vec<PathBuf>),
+    /// `Kimia --register` and `--unregister`: right-click menu of File Explorer.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    Menu(bool),
+}
+
+fn parse() -> Option<Start> {
+    let mut args = std::env::args_os().skip(1).peekable();
+    let first = args.peek().and_then(|a| a.to_str()).unwrap_or("").to_string();
+    match first.as_str() {
+        "--convert" => {
+            args.next();
+            let to = Format::from_ext(args.next()?.to_str()?)?;
+            Some(Start::Quiet(to, args.map(PathBuf::from).collect()))
+        }
+        "--register" => Some(Start::Menu(true)),
+        "--unregister" => Some(Start::Menu(false)),
+        _ => Some(Start::Window(args.map(PathBuf::from).filter(|p| !p.to_string_lossy().starts_with("-psn")).collect())),
+    }
+}
+
+fn main() {
+    let Some(start) = parse() else { std::process::exit(2) };
+    #[cfg(windows)]
+    win::main(start);
+    #[cfg(target_os = "macos")]
+    mac::main(start);
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        // No window here, but the rest runs, which is enough for the tests.
+        match start {
+            Start::Quiet(to, files) => {
+                let failed = kimia_app::model::convert_quietly(&files, to);
+                for (f, e) in &failed {
+                    eprintln!("{}: {e}", f.display());
+                }
+                std::process::exit(i32::from(!failed.is_empty()));
+            }
+            Start::Window(_) | Start::Menu(_) => {
+                eprintln!("The Kimia window exists on macOS and Windows. Use the `kimia` command here.");
+                std::process::exit(2);
+            }
+        }
+    }
+}

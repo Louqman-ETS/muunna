@@ -13,7 +13,7 @@ pub mod image_conv;
 pub mod pdf;
 pub mod sheet;
 
-pub use convert::{Job, Options, Outcome, convert, default_output, targets};
+pub use convert::{Job, Options, Outcome, common_targets, convert, default_output, menu_targets, targets};
 pub use format::{Fidelity, Format, Kind};
 
 #[derive(Debug, thiserror::Error)]

@@ -1,0 +1,17 @@
+[package]
+name = "kimia-finder"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Finder extension: Convert in the right-click menu"
+
+[dependencies]
+kimia-core = { path = "../kimia-core" }
+kimia-app = { path = "../kimia-app" }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = "0.3"
+objc2-app-kit = "0.3"
+objc2-finder-sync = "0.3"

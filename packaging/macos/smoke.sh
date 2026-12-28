@@ -1,0 +1,97 @@
+#!/bin/bash
+# Installs the app like a user would, then checks conversions, the Finder extension and the window.
+# Meant for a throwaway machine. Pictures go to dist/shots.
+set -u
+cd "$(dirname "$0")/../.."
+bad=0
+check() { # name, command…
+  local name=$1; shift
+  if "$@"; then echo "PASS  $name"; else echo "FAIL  $name"; bad=$((bad + 1)); fi
+}
+wait_for() { for _ in $(seq 100); do "$@" && return 0; sleep 0.2; done; return 1; }
+shot() { screencapture -x "dist/shots/$1.png" || echo "no picture $1"; }
+mkdir -p dist/shots
+sw_vers; uname -m
+
+hdiutil attach -quiet -nobrowse -mountpoint /tmp/kimia-dmg dist/Kimia-*-macos.dmg
+rm -rf /Applications/Kimia.app
+ditto /tmp/kimia-dmg/Kimia.app /Applications/Kimia.app
+hdiutil detach -quiet /tmp/kimia-dmg
+app=/Applications/Kimia.app
+check "signature" codesign --verify --strict --deep $app
+lipo -archs $app/Contents/MacOS/Kimia
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f $app
+
+dir="$HOME/Desktop/Été & essais"
+mkdir -p "$dir"
+cp samples/* "$dir/"
+
+echo "--- command line"
+cli=$app/Contents/Helpers/kimia
+sips -s format heic "$dir/photo.png" --out "$dir/iphone.heic" >/dev/null
+for c in "iphone.heic jpg" "guide.md pdf" "guide.md docx" "rapport.docx pdf" "photo.png jpg" "photo.png webp" "draw.svg png" "data.csv xlsx" "api.json yaml"; do
+  set -- $c
+  out=$( { TIMEFORMAT=%3R; time "$cli" "$dir/$1" --to "$2" -o "/tmp/kimia-$2" -q; } 2>&1 ); code=$?
+  check "$1 -> $2 (${out//$'\n'/ } s)" [ $code = 0 ]
+done
+"$cli" "$dir/guide.md" --to pdf -o "$dir/une.pdf" -q
+check "pdf -> docx" "$cli" "$dir/une.pdf" --to docx -o "$dir/retour.docx" -q
+
+echo "--- request of the Finder extension"
+url=$(python3 -c "import sys,urllib.parse as u; print('kimia://convert?to=pdf&file='+u.quote(sys.argv[1]))" "$dir/guide.md")
+open "$url"
+check "makes the pdf next to the original" wait_for test -f "$dir/guide.pdf"
+sleep 1
+check "the app leaves by itself" bash -c '! pgrep -x Kimia'
+
+echo "--- Finder extension"
+id=io.github.louqman-ets.kimia.finder
+pluginkit -a $app/Contents/PlugIns/KimiaFinder.appex
+pluginkit -e use -i $id
+pluginkit -m -v -i $id
+check "known to macOS" bash -c "pluginkit -m -i $id | grep -q kimia"
+killall Finder; sleep 3
+open -R "$dir/guide.md"
+check "started by the Finder" wait_for pgrep -x KimiaFinder
+sleep 2
+shot finder
+
+echo "--- window"
+open -a $app
+check "window opens" wait_for pgrep -x Kimia
+sleep 3
+shot window-empty
+open -a $app "$dir/photo.png" "$dir/guide.md" "$dir/rapport.docx"
+sleep 3
+shot window-files
+ps -o rss= -p "$(pgrep -x Kimia)" | awk '{printf "      memory: %d MB\n", $1/1024}'
+before=$(ls "$dir" | wc -l)
+osascript -e 'tell application "System Events" to tell process "Kimia" to get entire contents of window 1' 2>&1 | tr ',' '\n' | grep -E "button|pop up|static" | head -30
+osascript -e 'tell application "System Events" to tell process "Kimia" to key code 36'
+more() { [ "$(ls "$dir" | wc -l)" -gt "$before" ]; }
+check "the Convert button makes files" wait_for more
+sleep 1
+shot window-done
+osascript -e 'tell application "Kimia" to quit' ; killall Kimia 2>/dev/null
+
+echo "--- right-click for real"
+osascript <<'A'
+tell application "Finder" to activate
+delay 1
+tell application "System Events" to tell process "Finder"
+  try
+    set f to (first UI element of (first scroll area of (first splitter group of (first splitter group of window 1))) whose focused is true)
+    perform action "AXShowMenu" of f
+  on error e
+    log e
+  end try
+end tell
+A
+sleep 2
+shot finder-menu
+ls -la "$dir"
+crashes=$(ls ~/Library/Logs/DiagnosticReports 2>/dev/null | grep -i kimia)
+[ -n "$crashes" ] && { echo "$crashes"; for c in $crashes; do head -c 6000 ~/Library/Logs/DiagnosticReports/$c; done; }
+check "no crash report" [ -z "$crashes" ]
+echo "$bad failed"
+exit $bad

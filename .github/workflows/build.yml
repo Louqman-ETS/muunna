@@ -1,0 +1,68 @@
+name: Build
+# Started by hand or by a version tag: the machines cost minutes, macOS ones most of all.
+on:
+  workflow_dispatch:
+    inputs:
+      windows: { type: boolean, default: true }
+      macos: { type: boolean, default: true }
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build
+  cancel-in-progress: true
+
+env:
+  # Nearly as fast as the full setting, for a third of the minutes.
+  CARGO_PROFILE_RELEASE_LTO: thin
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
+  CARGO_TERM_COLOR: never
+
+jobs:
+  windows:
+    if: github.event_name == 'push' || inputs.windows
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+        shell: bash
+      - uses: Swatinem/rust-cache@v2
+        with: { cache-on-failure: true }
+      - run: ./packaging/windows/build.ps1
+        shell: pwsh
+      - run: cargo test --release --locked -p kimia-core -p kimia-app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Kimia-Windows
+          path: dist/Kimia-*-windows.exe
+      - run: ./packaging/windows/smoke.ps1
+        shell: powershell
+        timeout-minutes: 8
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: shots-windows, path: dist/shots, retention-days: 5 }
+
+  macos:
+    if: github.event_name == 'push' || inputs.macos
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+        with: { cache-on-failure: true }
+      - run: ./packaging/macos/build.sh
+      - run: cargo test --release --locked --target aarch64-apple-darwin -p kimia-core -p kimia-app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Kimia-Mac
+          path: dist/Kimia-*-macos.dmg
+      - run: ./packaging/macos/smoke.sh
+        timeout-minutes: 8
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: shots-macos, path: dist/shots, retention-days: 5 }

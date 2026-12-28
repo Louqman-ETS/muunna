@@ -457,3 +457,34 @@ fn page_picture(path: &Path, from: Format) -> Result<Picture> {
     };
     Ok(Picture { width: img.width(), height: img.height(), data: Arc::new(data), ext })
 }
+
+/// Formats that suit every given file, for a selection that may mix several types.
+/// A file already in the chosen format is simply left alone.
+pub fn common_targets(from: &[Format]) -> Vec<(Format, Fidelity)> {
+    let mut kinds: Vec<Format> = from.to_vec();
+    kinds.sort_unstable();
+    kinds.dedup();
+    let all: Vec<Vec<(Format, Fidelity)>> = kinds.iter().map(|f| targets(*f)).collect();
+    let mut out: Vec<(Format, Fidelity)> = Vec::new();
+    for (t, _) in all.iter().flatten() {
+        if out.iter().any(|o| o.0 == *t) {
+            continue;
+        }
+        let worst = kinds.iter().zip(&all).try_fold(Fidelity::Faithful, |w, (k, list)| {
+            if k == t { Some(w) } else { list.iter().find(|l| l.0 == *t).map(|l| w.max(l.1)) }
+        });
+        if let Some(f) = worst {
+            out.push((*t, f));
+        }
+    }
+    out
+}
+
+/// Entries of the right-click menu, decided from the names alone: a menu has to open at once,
+/// even on a slow network drive.
+pub fn menu_targets(files: &[PathBuf]) -> Vec<Format> {
+    const LONGEST: usize = 9;
+    let from: Option<Vec<Format>> = files.iter().map(|f| Format::from_name(f)).collect();
+    let Some(from) = from.filter(|f| !f.is_empty()) else { return Vec::new() };
+    common_targets(&from).into_iter().map(|t| t.0).take(LONGEST).collect()
+}
