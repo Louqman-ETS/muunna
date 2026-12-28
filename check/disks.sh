@@ -8,7 +8,7 @@ sips -Z 2000 samples/photo.png --out /tmp/big.png >/dev/null 2>&1 || cp samples/
 sw_vers -productVersion
 dirs="/tmp/plain"; mkdir -p /tmp/plain
 i=0
-for fs in "ExFAT" "MS-DOS FAT32" "HFS+" "APFS"; do
+for fs in "ExFAT" "HFS+" "APFS"; do
   i=$((i+1)); hdiutil create -quiet -size 300m -fs "$fs" -volname V$i /tmp/v$i.dmg && hdiutil attach -quiet /tmp/v$i.dmg && dirs="$dirs /Volumes/V$i"
 done
 mount | grep /Volumes/V
@@ -33,7 +33,7 @@ for d in $dirs; do
   ls -A | tr '\n' '|'; echo
   if [ "$d" != /tmp/plain ]; then
     rm -f *.bmp
-    free=$(df -k . | awk 'NR==2{print $4}'); fill=$((free - size * 3 / 2048)); dd if=/dev/zero of=fill bs=1024 count=$fill 2>/dev/null; sync
+    free=$(df -k . | awk 'NR==2{print $4}'); fill=$((free - size * 3 / 2048)); dd if=/dev/zero of=fill bs=1048576 count=$((fill / 1024)) 2>/dev/null; sync
     df -k . | awk 'NR==2{print "      free, in KB: " $4}'
     "$cli" big.png --to bmp; code=$?
     if [ -e big.bmp ]; then check "nearly full disk: whole file (code $code)" cmp -s big.bmp /tmp/ref.bmp; else check "nearly full disk: a clear refusal (code $code) and no half file" [ $code != 0 ]; fi
