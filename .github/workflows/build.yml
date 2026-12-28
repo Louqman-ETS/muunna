@@ -5,6 +5,7 @@ on:
     inputs:
       windows: { type: boolean, default: true }
       macos: { type: boolean, default: true }
+      quick: { type: boolean, default: false, description: "One processor, no unit tests" }
   push:
     tags: ["v*"]
 
@@ -40,8 +41,9 @@ jobs:
       - run: ./packaging/windows/build.ps1
         shell: pwsh
         timeout-minutes: 28
-      - run: cargo build --release --locked -p kimia-cli && cargo test --release --locked -p kimia-core -p kimia-app
-        shell: bash
+      - run: cargo build --release --locked -p kimia-cli
+      - if: ${{ !inputs.quick }}
+        run: cargo test --release --locked -p kimia-core -p kimia-app
       - uses: actions/upload-artifact@v4
         with:
           name: Kimia-Windows
@@ -63,7 +65,11 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with: { cache-on-failure: true }
       - run: ./packaging/macos/build.sh
-      - run: cargo build --release --locked --target aarch64-apple-darwin -p kimia-cli && cargo test --release --locked --target aarch64-apple-darwin -p kimia-core -p kimia-app
+        env:
+          TARGETS: ${{ inputs.quick && 'aarch64-apple-darwin' || '' }}
+      - run: cargo build --release --locked --target aarch64-apple-darwin -p kimia-cli
+      - if: ${{ !inputs.quick }}
+        run: cargo test --release --locked --target aarch64-apple-darwin -p kimia-core -p kimia-app
       - uses: actions/upload-artifact@v4
         with:
           name: Kimia-Mac

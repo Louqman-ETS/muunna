@@ -452,6 +452,7 @@ impl Window {
         v.act.setEnabled(m.running || m.can_start());
         // The table reads the model again, so it must be free.
         drop(m);
+        v.table.sizeToFit();
         v.table.reloadData();
     }
 

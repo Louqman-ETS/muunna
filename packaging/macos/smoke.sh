@@ -84,16 +84,33 @@ osascript -e 'tell application "Kimia" to quit' ; killall Kimia 2>/dev/null
 echo "--- right-click for real"
 open -R "$dir/guide.md"
 sleep 2
-osascript <<'A'
+spot=$(osascript <<'A'
 tell application "Finder"
   activate
   set current view of window 1 to list view
 end tell
 delay 1
 tell application "System Events" to tell process "Finder"
-  set o to outline 1 of scroll area 1 of splitter group 1 of splitter group 1 of window 1
-  perform action "AXShowMenu" of UI element 1 of (first row of o whose selected is true)
+  repeat with r in rows of outline 1 of scroll area 1 of splitter group 1 of splitter group 1 of window 1
+    set t to text field 1 of UI element 1 of r
+    if value of t is "guide.md" then
+      set p to position of t
+      return "" & ((item 1 of p) + 10) & " " & ((item 2 of p) + 8)
+    end if
+  end repeat
 end tell
+A
+)
+echo "      guide.md is at $spot"
+osascript -l JavaScript - $spot <<'A'
+ObjC.import('CoreGraphics')
+function run(a) {
+  const at = { x: Number(a[0]), y: Number(a[1]) }
+  for (const kind of [$.kCGEventMouseMoved, $.kCGEventRightMouseDown, $.kCGEventRightMouseUp]) {
+    $.CGEventPost($.kCGHIDEventTap, $.CGEventCreateMouseEvent(null, kind, at, $.kCGMouseButtonRight))
+    delay(0.2)
+  }
+}
 A
 sleep 2
 shot finder-menu
