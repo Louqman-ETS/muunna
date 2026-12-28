@@ -364,13 +364,8 @@ impl Model {
         let work: Vec<(u64, PathBuf)> = self.items.iter().map(|i| (i.id, i.path.clone())).collect();
         std::thread::spawn(move || {
             let files: Vec<PathBuf> = work.iter().map(|w| w.1.clone()).collect();
-            report(Event::Started(work[0].0));
-            let step = |n: usize| {
-                report(Event::Finished(work[n - 1].0, Status::Ready));
-                if let Some(next) = work.get(n) {
-                    report(Event::Started(next.0));
-                }
-            };
+            work.iter().for_each(|w| report(Event::Started(w.0)));
+            let step = |n: usize| report(Event::Finished(work[n].0, Status::Ready));
             let made = merge::merge(&files, to, &out, &cancel, &step).map_err(|e| match &e {
                 Error::InFile { at, source, .. } => (work.get(*at).map(|w| w.0), crate::text::explain(source)),
                 e => (None, crate::text::explain(e)),
