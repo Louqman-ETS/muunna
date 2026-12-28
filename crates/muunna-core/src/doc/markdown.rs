@@ -431,6 +431,7 @@ impl Writer<'_> {
 
     fn inlines(&mut self, list: &[Inline], heading: bool) -> String {
         let mut out = String::new();
+        let mut bold_end = None;
         for i in list {
             match i {
                 Inline::Text { text, style, link } => {
@@ -467,7 +468,14 @@ impl Writer<'_> {
                         s = format!("[{s}]({})", l.replace(' ', "%20").replace(')', "%29"));
                     }
                     out.push_str(lead);
-                    out.push_str(&s);
+                    // Two bold runs side by side would read as literal asterisks.
+                    if let Some(rest) = s.strip_prefix("**") && bold_end == Some(out.len()) {
+                        out.truncate(out.len() - 2);
+                        out.push_str(rest);
+                    } else {
+                        out.push_str(&s);
+                    }
+                    bold_end = s.starts_with("**").then_some(out.len());
                     out.push_str(trail);
                 }
                 Inline::Break => out.push_str(if heading { " " } else { "\\\n" }),
@@ -480,8 +488,7 @@ impl Writer<'_> {
                 Inline::PageNumber | Inline::PageCount => {}
             }
         }
-        // Two bold runs side by side would read as literal asterisks.
-        out.replace("****", "")
+        out
     }
 
     fn blocks(&mut self, list: &[Block], out: &mut String, tight: bool) {
