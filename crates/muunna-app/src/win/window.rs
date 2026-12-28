@@ -1,7 +1,7 @@
 //! The window, made of WinUI 3 controls: it follows the theme, accent colour and text size of Windows.
 
 use super::{Bell, dialogs, menu};
-use muunna_app::model::{Event, Model, Status};
+use muunna_app::model::{Event, Mode, Model, Status};
 use muunna_app::update::{self, State, Trouble};
 use muunna_app::{inbox, text};
 use std::path::PathBuf;
@@ -20,6 +20,7 @@ enum Msg {
     FolderPicked(Vec<PathBuf>),
     Remove(u64),
     Clear,
+    Mode(Option<usize>),
     Target(Option<usize>),
     Start,
     Stop,
@@ -97,7 +98,11 @@ impl Component for Main {
         let bell = Bell::new();
         let icon = std::env::current_exe().ok().map(|e| e.with_file_name("muunna.ico")).filter(|i| i.exists()).map(|i| i.display().to_string());
         let mut model = Model::new();
-        model.add(inbox::receive());
+        let (files, mode) = inbox::receive();
+        model.add(files);
+        if let Some(mode) = mode {
+            model.set_mode(mode);
+        }
         let mut right_click = menu::registered();
         // First start: the menu entry is what makes the app handy, and one switch removes it.
         let seen = muunna_app::model::config_dir().map(|d| d.join("menu.txt"));
@@ -145,6 +150,11 @@ impl Component for Main {
             }
             Msg::Remove(id) => self.model.remove(id),
             Msg::Clear => self.model.clear(),
+            Msg::Mode(i) => {
+                if let Some(m) = i.and_then(|i| Mode::ALL.get(i)) {
+                    self.model.set_mode(*m);
+                }
+            }
             Msg::Target(i) => {
                 if let Some(t) = i.and_then(|i| self.model.choices.get(i)).map(|c| c.0) {
                     self.model.choose(t);
@@ -200,10 +210,13 @@ impl Component for Main {
             }
             Msg::OpenFile(p) => dialogs::launch(p.as_os_str()),
             Msg::Mail(more) => {
-                let files = inbox::receive();
+                let (files, mode) = inbox::receive();
                 // A second start without files only brings the window to the front.
                 let _ = context.activate_window();
                 self.model.add(files);
+                if let Some(mode) = mode {
+                    self.model.set_mode(mode);
+                }
                 if more {
                     self.watch(context);
                 }
@@ -363,8 +376,8 @@ impl Main {
         let failed = matches!(item.status, Status::Failed(_));
         let action: View = match &item.status {
             Status::Running => ProgressRing::new().is_active(true).width(18.0).height(18.0).into(),
-            Status::Done(files) => {
-                let first = files.first().cloned().unwrap_or_default();
+            Status::Done(_) | Status::Lighter(..) => {
+                let first = item.result().map(PathBuf::from).unwrap_or_default();
                 HyperlinkButton::new().on_click(context.message(Msg::Reveal(first))).content(text::show_result()).into()
             }
             _ if self.model.running => Border::new().into(),
@@ -416,23 +429,33 @@ impl Main {
                 .style(ButtonStyle::Accent)
                 .is_enabled(m.can_start())
                 .on_click(context.message(Msg::Start))
-                .content(text::convert())
+                .content(m.mode.verb())
                 .into()
         };
-        let label = |s: &str| TextBlock::new().text(s).vertical_alignment(VerticalAlignment::Center);
+        let modes: Vec<String> = Mode::ALL.iter().map(|m| m.label().to_string()).collect();
+        // Compressing keeps the format: nothing to choose then.
+        let formats: View = if m.mode == Mode::Convert {
+            ComboBox::new()
+                .min_width(130.0)
+                .is_enabled(!m.running && !labels.is_empty())
+                .placeholder_text(text::no_common())
+                .items_source(labels)
+                .selected_index(selected)
+                .on_selection_changed(context.callback(Msg::Target))
+                .into()
+        } else {
+            Border::new().into()
+        };
         let bar = Grid::new()
             .columns([GridLength::Auto, GridLength::Auto, GridLength::Auto, GridLength::STAR, GridLength::Auto])
             .column_spacing(8.0)
             .children((
-                label(text::convert_to()),
                 ComboBox::new()
-                    .grid_column(1)
-                    .min_width(130.0)
-                    .is_enabled(!m.running && !labels.is_empty())
-                    .placeholder_text(text::no_common())
-                    .items_source(labels)
-                    .selected_index(selected)
-                    .on_selection_changed(context.callback(Msg::Target)),
+                    .is_enabled(!m.running)
+                    .items_source(modes)
+                    .selected_index(Mode::ALL.iter().position(|o| *o == m.mode))
+                    .on_selection_changed(context.callback(Msg::Mode)),
+                Border::new().grid_column(1).content(formats),
                 Border::new().grid_column(2).content(folder),
                 Border::new().grid_column(4).content(act),
             ));
