@@ -1,6 +1,6 @@
 //! Runs real conversions on files made on the spot, then reads the results back.
 
-use muunna_core::{Error, Format, Job, Kind, Options, convert, default_output, targets};
+use muunna_core::{Error, Format, Job, Kind, Options, convert, default_output, merge, targets};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
@@ -393,4 +393,48 @@ fn word_and_pdf_keep_the_layout_both_ways() {
     assert!(body.matches("<w:tr>").count() == 2 && body.contains("w:jc w:val=\"both\""), "table and justified text");
     assert!(body.matches("Une phrase assez longue").count() == 15, "whole paragraphs");
     assert!(part("word/header1.xml").contains(" PAGE "), "the number of the page is a field");
+}
+
+#[test]
+fn files_of_all_kinds_become_one() {
+    let d = Dir::new("merge");
+    let (cancel, quiet) = (AtomicBool::new(false), |_| {});
+    let join = |files: &[PathBuf], name: &str| {
+        let out = d.0.join(name);
+        merge::merge(files, Format::from_name(&out).unwrap(), &out, &cancel, &quiet)
+    };
+    let guide = d.put("Guide d'été.md", GUIDE);
+    let page = d.run(&guide, Format::Pdf).unwrap();
+    let drawing = d.put("draw.svg", r##"<svg xmlns="http://www.w3.org/2000/svg" width="80" height="60"><rect width="80" height="60" fill="#c00"/></svg>"##);
+    let word = d.run(&d.put("second.txt", "Deuxième document"), Format::Docx).unwrap();
+    // The same file twice is twice in the result.
+    let whole = join(&[page.clone(), drawing.clone(), word, page.clone()], "whole.pdf").unwrap();
+    let count = |p: &Path| lopdf::Document::load(p).unwrap().get_pages().len();
+    assert_eq!(count(&whole), 2 * count(&page) + 2);
+    let text = std::fs::read_to_string(d.run(&whole, Format::Text).unwrap()).unwrap();
+    let (a, b, c) = (text.find("Un paragraphe").unwrap(), text.find("Deuxième").unwrap(), text.rfind("Un paragraphe").unwrap());
+    assert!(a < b && b < c, "{text}");
+    // One bookmark for each file, and what is stored twice is kept once.
+    let doc = lopdf::Document::load(&whole).unwrap();
+    let outlines = doc.catalog().unwrap().get(b"Outlines").and_then(|o| doc.dereference(o)).unwrap().1.as_dict().unwrap().clone();
+    assert_eq!(outlines.get(b"Count").unwrap().as_i64().unwrap(), 4);
+    let size = |p: &Path| std::fs::metadata(p).unwrap().len();
+    assert!(size(&whole) < 2 * size(&page));
+
+    let one = d.put("a.csv", "name,age\nAda,36\n");
+    let two = d.put("b.csv", "name,age\nBob,41\n");
+    let table = join(&[one.clone(), two.clone()], "all.csv").unwrap();
+    assert_eq!(std::fs::read_to_string(&table).unwrap().lines().collect::<Vec<_>>(), ["name,age", "Ada,36", "Bob,41"]);
+    let book = join(&[one.clone(), two], "all.xlsx").unwrap();
+    let sheets = muunna_core::sheet::read(&book, Format::Xlsx).unwrap();
+    assert_eq!(sheets.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["a", "b"]);
+
+    // The file in the way is named, and nothing is written.
+    let bad = d.put("bad.pdf", "%PDF-1.4 nothing");
+    match join(&[page, bad], "no.pdf") {
+        Err(Error::InFile { at: 1, name, .. }) => assert_eq!(name, "bad.pdf"),
+        r => panic!("{r:?}"),
+    }
+    assert!(!d.0.join("no.pdf").exists());
+    assert!(join(&[one, drawing], "no.csv").is_err());
 }

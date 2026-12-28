@@ -1,7 +1,7 @@
 //! `muunna report.md --to pdf`
 
 use muunna_core::compress::{self, Compressed};
-use muunna_core::{Fidelity, Format, Job, Kind, Options, convert, default_output, targets};
+use muunna_core::{Fidelity, Format, Job, Kind, Options, convert, default_output, merge, targets};
 use rayon::prelude::*;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -13,11 +13,14 @@ const HELP: &str = "Convert files from one format to another, offline.
 Usage:
   muunna <file>... --to <format> [options]
   muunna <file>... --compress [options]
+  muunna <file>... --merge -o <file>
   muunna formats [<extension>]
 
 Options:
   -t, --to <format>      Target format: pdf, docx, png, xlsx...
   -c, --compress         Make the files lighter without a visible loss, in the same format
+  -m, --merge            Make one file of all of them, in the order given; the name after -o says
+                         which kind: pdf, xlsx for tables, md or txt or csv for files of that kind
   -o, --output <path>    Output file, or folder when there are several inputs
   -q, --quality <1-100>  Quality of lossy pictures and videos (default 88)
       --dpi <number>     Resolution of pages turned into pictures (default 150)
@@ -42,7 +45,7 @@ fn run() -> Result<bool, String> {
     let mut args = std::env::args_os().skip(1);
     let (mut inputs, mut to, mut output, mut jobs) = (Vec::<PathBuf>::new(), None, None::<PathBuf>, 0usize);
     let mut options = Options::default();
-    let mut lighter = false;
+    let (mut lighter, mut together) = (false, false);
     while let Some(a) = args.next() {
         let mut value = |name: &str| args.next().ok_or(format!("{name} needs a value"));
         let text = |v: std::ffi::OsString| v.to_string_lossy().into_owned();
@@ -60,6 +63,7 @@ fn run() -> Result<bool, String> {
                 to = Some(Format::from_ext(&v).ok_or(format!("unknown format: {v}"))?);
             }
             Some("-c" | "--compress") => lighter = true,
+            Some("-m" | "--merge") => together = true,
             Some("-o" | "--output") => output = Some(value("--output")?.into()),
             Some("-q" | "--quality") => {
                 let v = text(value("--quality")?);
@@ -82,6 +86,21 @@ fn run() -> Result<bool, String> {
         return Err(format!("no file given\n\n{HELP}"));
     }
     rayon::ThreadPoolBuilder::new().num_threads(jobs).build_global().map_err(|e| e.to_string())?;
+    if together {
+        let out = output.ok_or("where to? add -o whole.pdf, for example")?;
+        let to = to.or_else(|| Format::from_name(&out)).ok_or("the name after -o needs an extension, .pdf for example")?;
+        let start = Instant::now();
+        return Ok(match merge::merge(&inputs, to, &out, &AtomicBool::new(false), &|_| {}) {
+            Ok(file) => {
+                println!("{} files -> {} ({:.0?})", inputs.len(), file.display(), start.elapsed());
+                true
+            }
+            Err(e) => {
+                eprintln!("{e}");
+                false
+            }
+        });
+    }
     if lighter {
         if to.is_some() {
             return Err("--compress keeps the format: leave out --to".into());

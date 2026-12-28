@@ -1,7 +1,7 @@
 //! State of the window, without any drawing.
 
 use muunna_core::compress::{self, Compressed};
-use muunna_core::{Fidelity, Format, Job, Kind, Options, common_targets, convert, default_output};
+use muunna_core::{Error, Fidelity, Format, Job, Kind, Options, common_targets, convert, default_output, merge};
 use rayon::prelude::*;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -13,15 +13,18 @@ pub enum Mode {
     #[default]
     Convert,
     Compress,
+    /// All of them in one file, in the order of the list.
+    Merge,
 }
 
 impl Mode {
-    pub const ALL: [Mode; 2] = [Mode::Convert, Mode::Compress];
+    pub const ALL: [Mode; 3] = [Mode::Convert, Mode::Compress, Mode::Merge];
 
     pub fn label(self) -> &'static str {
         match self {
             Mode::Convert => crate::text::convert_to(),
             Mode::Compress => crate::text::compress(),
+            Mode::Merge => crate::text::merge_in(),
         }
     }
 
@@ -30,6 +33,7 @@ impl Mode {
         match self {
             Mode::Convert => crate::text::convert(),
             Mode::Compress => crate::text::compress(),
+            Mode::Merge => crate::text::merge(),
         }
     }
 }
@@ -50,6 +54,8 @@ pub enum Status {
     Lighter(PathBuf, u64, u64),
     /// Nothing to gain without a visible loss.
     Already,
+    /// Read, and waiting for the others to be merged.
+    Ready,
     Skipped,
     Failed(String),
 }
@@ -82,6 +88,7 @@ impl Item {
                 format!("{} · {}", file.file_name().unwrap_or_default().to_string_lossy(), crate::text::gain(*before, *after))
             }
             Status::Already => crate::text::already().into(),
+            Status::Ready => crate::text::read().into(),
             Status::Skipped => crate::text::skipped().into(),
             Status::Failed(e) => e.clone(),
         }
@@ -101,6 +108,8 @@ impl Item {
 pub enum Event {
     Started(u64),
     Finished(u64, Status),
+    /// The one file made from all, or the reason why not, with the file that is the trouble.
+    Merged(std::result::Result<PathBuf, (Option<u64>, String)>),
     AllDone,
 }
 
@@ -173,7 +182,13 @@ impl Model {
 
     fn refresh(&mut self) {
         let from: Vec<Format> = self.items.iter().filter_map(|i| i.format).collect();
-        self.choices = if from.is_empty() { Vec::new() } else { common_targets(&from) };
+        self.choices = match self.mode {
+            _ if from.is_empty() => Vec::new(),
+            // One unknown file, and the whole would not be what the list shows.
+            Mode::Merge if from.len() < self.items.len() => Vec::new(),
+            Mode::Merge => merge::targets(&from).into_iter().map(|f| (f, Fidelity::Faithful)).collect(),
+            _ => common_targets(&from),
+        };
         // The choice of the user survives as long as it still makes sense.
         if !self.target.is_some_and(|t| self.choices.iter().any(|c| c.0 == t)) {
             self.target = self.choices.first().map(|c| c.0);
@@ -191,7 +206,44 @@ impl Model {
         if !self.running && self.mode != mode {
             self.mode = mode;
             self.again();
+            // Each mode starts from its own best choice.
+            self.target = None;
+            self.refresh();
         }
+    }
+
+    /// Moves a file up or down the list.
+    pub fn shift(&mut self, id: u64, by: isize) {
+        let Some(at) = self.items.iter().position(|i| i.id == id) else { return };
+        if let Some(to) = at.checked_add_signed(by).filter(|t| *t < self.items.len()) {
+            self.place(at, to);
+        }
+    }
+
+    /// Moves the file at `from` so that it is at `to`.
+    pub fn place(&mut self, from: usize, to: usize) {
+        if !self.running && from != to && from < self.items.len() && to < self.items.len() {
+            let i = self.items.remove(from);
+            self.items.insert(to, i);
+            self.again();
+        }
+    }
+
+    /// The whole order at once, after a move with the mouse.
+    pub fn arrange(&mut self, ids: &[u64]) {
+        if !self.running && ids.len() == self.items.len() && !self.items.iter().map(|i| i.id).eq(ids.iter().copied()) {
+            let place = |i: &Item| ids.iter().position(|d| *d == i.id);
+            self.items.sort_by_key(place);
+            self.again();
+        }
+    }
+
+    /// Name proposed for the merged file, beside the first one or in the folder chosen before.
+    pub fn merged_name(&self) -> Option<PathBuf> {
+        let to = self.target.filter(|_| self.mode == Mode::Merge)?;
+        let first = &self.items.first()?.path;
+        let dir = self.folder.clone().or_else(|| first.parent().map(Path::to_path_buf))?;
+        Some(dir.join(format!("{}.{}", crate::text::merged_name(), to.ext())))
     }
 
     fn again(&mut self) {
@@ -203,6 +255,7 @@ impl Model {
     pub fn goal(&self) -> Option<Goal> {
         match self.mode {
             Mode::Convert => self.target.map(Goal::To),
+            Mode::Merge => None,
             Mode::Compress => self.items.iter().any(|i| i.format.is_some_and(compress::offered)).then_some(Goal::Lighter),
         }
     }
@@ -224,6 +277,9 @@ impl Model {
     }
 
     pub fn can_start(&self) -> bool {
+        if self.mode == Mode::Merge {
+            return !self.running && self.target.is_some() && self.items.len() > 1 && !self.finished();
+        }
         !self.running && self.goal().is_some() && self.items.iter().any(|i| i.format.is_some() && i.status == Status::Waiting)
     }
 
@@ -245,7 +301,10 @@ impl Model {
             let gained = self.items.iter().map(|i| if let Status::Lighter(_, b, a) = i.status { b.saturating_sub(a) } else { 0 }).sum();
             return crate::text::summary_lighter(done, gained, failed);
         }
-        crate::text::summary(done, failed)
+        match self.first_result().filter(|_| self.mode == Mode::Merge) {
+            Some(f) => crate::text::summary_merged(done, &f.file_name().unwrap_or_default().to_string_lossy()),
+            None => crate::text::summary(done, failed),
+        }
     }
 
     pub fn first_result(&self) -> Option<&Path> {
@@ -282,6 +341,34 @@ impl Model {
         });
     }
 
+    /// Makes one file of the whole list, in its order.
+    pub fn merge(&mut self, out: PathBuf, report: impl Fn(Event) + Send + Sync + 'static) {
+        let Some(to) = self.target.filter(|_| self.mode == Mode::Merge && self.can_start()) else { return };
+        // A name typed without its extension.
+        let out = if Format::from_name(&out) == Some(to) { out } else { PathBuf::from(format!("{}.{}", out.display(), to.ext())) };
+        self.running = true;
+        self.again();
+        self.cancel = Arc::new(AtomicBool::new(false));
+        let cancel = self.cancel.clone();
+        let work: Vec<(u64, PathBuf)> = self.items.iter().map(|i| (i.id, i.path.clone())).collect();
+        std::thread::spawn(move || {
+            let files: Vec<PathBuf> = work.iter().map(|w| w.1.clone()).collect();
+            report(Event::Started(work[0].0));
+            let step = |n: usize| {
+                report(Event::Finished(work[n - 1].0, Status::Ready));
+                if let Some(next) = work.get(n) {
+                    report(Event::Started(next.0));
+                }
+            };
+            let made = merge::merge(&files, to, &out, &cancel, &step).map_err(|e| match &e {
+                Error::InFile { at, source, .. } => (work.get(*at).map(|w| w.0), crate::text::explain(source)),
+                e => (None, crate::text::explain(e)),
+            });
+            report(Event::Merged(made));
+            report(Event::AllDone);
+        });
+    }
+
     pub fn stop(&self) {
         self.cancel.store(true, Ordering::Relaxed);
     }
@@ -295,6 +382,14 @@ impl Model {
         match e {
             Event::Started(id) => set(id, Status::Running),
             Event::Finished(id, s) => set(id, s),
+            Event::Merged(Ok(file)) => self.items.iter_mut().for_each(|i| i.status = Status::Done(vec![file.clone()])),
+            Event::Merged(Err((id, why))) => {
+                // Without a culprit, the first line says it.
+                let id = id.or(self.items.first().map(|i| i.id));
+                for i in &mut self.items {
+                    i.status = if Some(i.id) == id { Status::Failed(why.clone()) } else { Status::Waiting };
+                }
+            }
             Event::AllDone => {
                 self.running = false;
                 // The results just obtained stay on screen, above the files that waited.
@@ -507,6 +602,46 @@ mod tests {
         assert!(matches!(m.items[0].status, Status::Lighter(..) | Status::Already), "{:?}", m.items);
         assert!(matches!(m.items[1].status, Status::Failed(_)));
         assert_eq!(std::fs::read(d.join("a.pdf")).unwrap(), before);
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn files_are_merged_in_the_order_of_the_list() {
+        let d = temp("merge");
+        for (n, t) in [("a.txt", "one"), ("b.txt", "two"), ("c.txt", "three")] {
+            std::fs::write(d.join(n), t).unwrap();
+        }
+        let mut m = Model::default();
+        m.add([d.join("a.txt")]);
+        m.set_mode(Mode::Merge);
+        assert!(!m.can_start());
+        m.add([d.join("b.txt"), d.join("c.txt")]);
+        assert_eq!(m.choices.iter().map(|c| c.0).collect::<Vec<_>>(), [Format::Pdf, Format::Text]);
+        m.choose(Format::Text);
+        let ids: Vec<u64> = m.items.iter().map(|i| i.id).collect();
+        m.shift(ids[2], -1);
+        m.shift(ids[0], -1);
+        assert_eq!(m.items.iter().map(|i| i.id).collect::<Vec<_>>(), [ids[0], ids[2], ids[1]]);
+        m.arrange(&[ids[2], ids[0], ids[1]]);
+        assert_eq!(m.merged_name().unwrap().parent(), Some(d.as_path()));
+        let run = |m: &mut Model| {
+            let (tx, rx) = mpsc::channel();
+            m.merge(d.join("whole.txt"), move |e| drop(tx.send(e)));
+            while m.running {
+                m.apply(rx.recv().unwrap());
+            }
+        };
+        run(&mut m);
+        assert_eq!(std::fs::read_to_string(d.join("whole.txt")).unwrap(), "three\n\none\n\ntwo");
+        assert!(m.finished() && !m.can_start());
+        assert_eq!(m.first_result(), Some(d.join("whole.txt").as_path()));
+        // Another order can be tried at once, and a file that is gone is named.
+        m.shift(ids[0], 1);
+        assert!(m.can_start());
+        std::fs::remove_file(d.join("b.txt")).unwrap();
+        run(&mut m);
+        assert!(matches!(m.items[1].status, Status::Failed(_)) && m.items[0].status == Status::Waiting, "{:?}", m.items);
+        assert!(m.can_start() && !d.join("whole (2).txt").exists());
         std::fs::remove_dir_all(d).unwrap();
     }
 

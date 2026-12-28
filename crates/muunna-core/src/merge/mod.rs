@@ -38,7 +38,7 @@ fn stem(p: &Path) -> String {
 /// Writes `out`, or a numbered name beside it when it is taken. `step` receives the number of files read.
 pub fn merge(files: &[PathBuf], to: Format, out: &Path, cancel: &AtomicBool, step: &(dyn Fn(usize) + Sync)) -> Result<PathBuf> {
     let stop = || cancel.load(Ordering::Relaxed);
-    let formats: Vec<Format> = files.iter().map(|f| Format::detect(f).ok_or_else(|| in_file(f, Error::UnknownFormat))).collect::<Result<_>>()?;
+    let formats: Vec<Format> = files.iter().enumerate().map(|(i, f)| Format::detect(f).ok_or_else(|| in_file(i, f, Error::UnknownFormat))).collect::<Result<_>>()?;
     if !targets(&formats).contains(&to) {
         return Err(Error::Unsupported { from: "these files", to: to.label() });
     }
@@ -53,7 +53,7 @@ pub fn merge(files: &[PathBuf], to: Format, out: &Path, cancel: &AtomicBool, ste
                     let job = Job { input: file.clone(), output: dir.0.join(format!("{i}.pdf")), to: Format::Pdf, options: Options::default() };
                     convert(&job, cancel).and_then(|o| Ok(std::fs::read(&o.files[0])?))
                 };
-                parts.push(pdf::Part { name: stem(file), file, data: data.map_err(|e| in_file(file, e))? });
+                parts.push(pdf::Part { name: stem(file), file, data: data.map_err(|e| in_file(i, file, e))? });
                 step(i + 1);
             }
             pdf::merge(parts, &stop)?
@@ -64,7 +64,7 @@ pub fn merge(files: &[PathBuf], to: Format, out: &Path, cancel: &AtomicBool, ste
                 if stop() {
                     return Err(Error::Cancelled);
                 }
-                let mut read = sheet::read(file, *from).map_err(|e| in_file(file, e))?;
+                let mut read = sheet::read(file, *from).map_err(|e| in_file(i, file, e))?;
                 match read.len() {
                     1 => read[0].name = stem(file),
                     _ => read.iter_mut().for_each(|s| s.name = format!("{} {}", stem(file), s.name)),
@@ -80,7 +80,7 @@ pub fn merge(files: &[PathBuf], to: Format, out: &Path, cancel: &AtomicBool, ste
                 if stop() {
                     return Err(Error::Cancelled);
                 }
-                let one = sheet::read(file, to).map_err(|e| in_file(file, e))?.remove(0);
+                let one = sheet::read(file, to).map_err(|e| in_file(i, file, e))?.remove(0);
                 match &mut whole {
                     None => whole = Some(one),
                     Some(w) => {
@@ -96,7 +96,7 @@ pub fn merge(files: &[PathBuf], to: Format, out: &Path, cancel: &AtomicBool, ste
         _ => {
             let mut whole = String::new();
             for (i, file) in files.iter().enumerate() {
-                let text = text::decode(&std::fs::read(file).map_err(|e| in_file(file, e.into()))?);
+                let text = text::decode(&std::fs::read(file).map_err(|e| in_file(i, file, e.into()))?);
                 if i > 0 {
                     whole.truncate(whole.trim_end().len());
                     whole.push_str("\n\n");
@@ -114,9 +114,9 @@ pub fn merge(files: &[PathBuf], to: Format, out: &Path, cancel: &AtomicBool, ste
 }
 
 /// Says which file is the trouble.
-fn in_file(file: &Path, e: Error) -> Error {
+fn in_file(at: usize, file: &Path, e: Error) -> Error {
     match e {
-        Error::Cancelled | Error::InFile(..) => e,
-        e => Error::InFile(file.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(), Box::new(e)),
+        Error::Cancelled | Error::InFile { .. } => e,
+        e => Error::InFile { at, name: file.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(), source: Box::new(e) },
     }
 }

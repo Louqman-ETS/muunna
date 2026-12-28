@@ -27,16 +27,25 @@ texts! {
     convert = "Convertir", "Convert";
     convert_to = "Convertir en", "Convert to";
     compress = "Compresser", "Compress";
+    merge = "Fusionner…", "Merge…";
+    merge_in = "Fusionner en", "Merge into";
+    merged_name = "Fusion", "Merged";
+    merge_hint = "Glisser les fichiers pour choisir leur ordre.", "Drag the files to choose their order.";
+    no_merge = "Rien en commun à fusionner", "Nothing in common to merge";
+    move_up = "Monter", "Move up";
+    move_down = "Descendre", "Move down";
+    read = "Lu", "Read";
     lighter_suffix = " - compressé", " - compressed";
     already = "Déjà bien compressé : rien à gagner sans perte visible", "Already well compressed: nothing to gain without a visible loss";
     already_title = "Rien à compresser de plus", "Nothing more to compress";
     not_lighter = "Ce type de fichier ne se compresse pas ici", "This type of file cannot be compressed here";
     lighter_failed_title = "La compression a échoué", "The compression failed";
     drop_here = "Déposer des fichiers ici", "Drop files here";
-    drop_hint = "Convertir ou compresser : tout se fait sur cet ordinateur, sans Internet.", "Convert or compress: everything happens on this computer, offline.";
+    drop_hint = "Convertir, compresser ou fusionner : tout se fait sur cet ordinateur, sans Internet.", "Convert, compress or merge: everything happens on this computer, offline.";
     choose_files = "Choisir des fichiers…", "Choose files…";
     add_files = "Ajouter…", "Add…";
     clear = "Tout retirer", "Remove all";
+    remove = "Retirer", "Remove";
     cancel = "Annuler", "Cancel";
     beside = "À côté de l’original", "Next to the original";
     choose_folder = "Choisir un dossier…", "Choose a folder…";
@@ -108,6 +117,10 @@ pub fn summary(done: usize, failed: usize) -> String {
     }
 }
 
+pub fn summary_merged(files: usize, name: &str) -> String {
+    if fr() { format!("{} fusionnés dans {name}", count(files)) } else { format!("{} merged into {name}", count(files)) }
+}
+
 /// `4.2 MB`, with the decimal comma in French.
 pub fn size(bytes: u64) -> String {
     let (mut v, mut u) = (bytes as f64 / 1000.0, 0);
@@ -161,6 +174,7 @@ pub fn explain(e: &Error) -> String {
         Error::NoText => "Aucun texte trouvé : ce PDF est sûrement un scan".into(),
         Error::NoTable => "Aucun tableau trouvé dans ce fichier".into(),
         Error::MissingTool(t) => format!("Il faut installer {t} pour cette conversion"),
+        Error::InFile { name, source, .. } => format!("{name} : {}", explain(source)),
         Error::Cancelled => "Annulé".into(),
         Error::Other(s) => s.clone(),
     }
