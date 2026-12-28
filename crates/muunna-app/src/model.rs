@@ -63,6 +63,7 @@ pub struct Model {
     pub running: bool,
     cancel: Arc<AtomicBool>,
     next: u64,
+    pending: Vec<PathBuf>,
 }
 
 /// A dropped folder gives its files, but never the whole disk.
@@ -75,15 +76,19 @@ impl Model {
 
     pub fn add(&mut self, paths: impl IntoIterator<Item = PathBuf>) {
         if self.running {
+            self.pending.extend(paths.into_iter().take(MOST - self.pending.len()));
+            return;
+        }
+        let mut found = Vec::new();
+        for p in paths {
+            collect(&p, 0, &mut found);
+        }
+        if found.is_empty() {
             return;
         }
         // A finished batch makes room for the next one.
         if self.finished() {
             self.items.clear();
-        }
-        let mut found = Vec::new();
-        for p in paths {
-            collect(&p, 0, &mut found);
         }
         for path in found {
             if self.items.iter().any(|i| i.path == path) || self.items.len() >= MOST {
@@ -210,7 +215,13 @@ impl Model {
         match e {
             Event::Started(id) => set(id, Status::Running),
             Event::Finished(id, s) => set(id, s),
-            Event::AllDone => self.running = false,
+            Event::AllDone => {
+                self.running = false;
+                if !self.pending.is_empty() {
+                    let files = std::mem::take(&mut self.pending);
+                    self.add(files);
+                }
+            }
         }
     }
 }
@@ -319,14 +330,32 @@ mod tests {
         assert!(m.can_start());
         let (tx, rx) = mpsc::channel();
         m.start(move |e| drop(tx.send(e)));
+        m.add([d.join("missing.md")]);
         while m.running {
             m.apply(rx.recv().unwrap());
         }
         assert!(m.items.iter().all(|i| matches!(i.status, Status::Done(_))), "{:?}", m.items);
         assert!(d.join("a.docx").is_file() && d.join("b.docx").is_file());
         assert!(m.finished() && !m.can_start());
+        m.add([]);
+        assert_eq!(m.first_result(), Some(d.join("a.docx").as_path()));
+        assert_eq!(m.target, Some(Format::Docx));
         // The originals are intact.
         assert_eq!(std::fs::read_to_string(d.join("a.md")).unwrap(), "# Bonjour\n\ntexte");
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn files_received_during_conversion_wait_for_the_next_batch() {
+        let d = temp("incoming");
+        let path = d.join("next.md");
+        std::fs::write(&path, "Next").unwrap();
+        let mut m = Model { running: true, ..Default::default() };
+        m.add([path.clone()]);
+        assert!(m.items.is_empty());
+        m.apply(Event::AllDone);
+        assert!(m.can_start());
+        assert_eq!(m.items[0].path, path);
         std::fs::remove_dir_all(d).unwrap();
     }
 
