@@ -152,6 +152,14 @@ fn spreadsheets_keep_their_values() {
 }
 
 #[test]
+fn spreadsheet_ids_keep_all_sixteen_digits() {
+    let d = Dir::new("ids");
+    let input = d.put("ids.json", "[[9007199254740993,-1234567890123456]]");
+    let csv = std::fs::read_to_string(d.run(&input, Format::Csv).unwrap()).unwrap();
+    assert_eq!(csv.trim(), "9007199254740993,-1234567890123456");
+}
+
+#[test]
 fn data_formats_agree() {
     let d = Dir::new("data");
     let json = d.put("a.json", r#"{"titre":"é","n":3,"liste":[1,2.5,true],"objet":{"a":"b"}}"#);
