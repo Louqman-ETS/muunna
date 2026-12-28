@@ -78,9 +78,10 @@ fn table(name: &str, items: &[Value]) -> Result<Sheet> {
     let mut index = std::collections::HashMap::new();
     let mut keys: Vec<String> = Vec::new();
     let mut rows = Vec::new();
+    let objects = items.iter().all(Value::is_object);
     for i in items {
         match i {
-            Value::Object(o) => {
+            Value::Object(o) if objects => {
                 let mut r = Vec::new();
                 flatten("", o, &mut r);
                 for (k, _) in &r {
