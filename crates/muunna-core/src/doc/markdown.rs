@@ -509,8 +509,14 @@ impl Writer<'_> {
                     }
                 }
                 Block::Para { inlines, .. } => {
-                    let s = self.inlines(inlines, false);
-                    let s = s.trim().trim_end_matches('\\').trim_end();
+                    let end = inlines.iter().rposition(|i| match i {
+                        Inline::Break | Inline::PageNumber | Inline::PageCount => false,
+                        Inline::Text { text, .. } => !text.trim().is_empty(),
+                        _ => true,
+                    });
+                    let Some(end) = end else { continue };
+                    let s = self.inlines(&inlines[..=end], false);
+                    let s = s.trim();
                     if !s.is_empty() {
                         out.push_str(&escape_line_start(s.to_string()));
                         out.push_str(sep);
