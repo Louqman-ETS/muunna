@@ -395,11 +395,19 @@ fn write_document(job: &Job, doc: Document, _stop: &dyn Fn() -> bool) -> Result<
             let parent = job.output.parent().unwrap_or(Path::new(""));
             let mut folder = format!("{stem}_images");
             let mut n = 2;
-            while parent.join(&folder).exists() {
+            std::fs::create_dir_all(parent)?;
+            // Claim the folder before writing its name into the document.
+            while let Err(e) = std::fs::create_dir(parent.join(&folder)) {
+                if e.kind() != std::io::ErrorKind::AlreadyExists {
+                    return Err(e.into());
+                }
                 folder = format!("{stem}_images ({n})");
                 n += 1;
             }
-            let mut files = vec![save(&job.output, markdown::write(&doc, &folder).as_bytes())?];
+            let main = save(&job.output, markdown::write(&doc, &folder).as_bytes()).inspect_err(|_| {
+                let _ = std::fs::remove_dir(parent.join(&folder));
+            })?;
+            let mut files = vec![main];
             for (i, p) in doc.images.iter().enumerate() {
                 files.push(save(&parent.join(&folder).join(format!("image-{}.{}", i + 1, p.ext)), &p.data)?);
             }
