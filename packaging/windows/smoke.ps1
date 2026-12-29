@@ -30,6 +30,21 @@ foreach ($c in @('guide.md pdf', 'guide.md docx', 'rapport.docx pdf', 'photo.png
 if ($env:SHOTS_IN_LOG) { 'SHOT pdf ' + [Convert]::ToBase64String([IO.File]::ReadAllBytes("$dir\une.pdf")) }
 Check 'pdf -> docx' (Test-Path "$dir\retour.docx")
 
+'--- lighter files'
+# The machine is a server: unlike the Windows of everybody, it has no video by default.
+if ((Get-WindowsFeature Server-Media-Foundation).InstallState -ne 'Installed') { [void](Install-WindowsFeature Server-Media-Foundation) }
+& $cli "$dir\photo.png" --to jpg -q 97 -o "$dir\grande.jpg"
+$names = 'grande.jpg', 'une.pdf', 'film.mp4', 'photo.png', 'rapport.docx'
+$prints = $names | ForEach-Object { (Get-FileHash "$dir\$_").Hash }
+& $cli --compress ($names | ForEach-Object { "$dir\$_" }) -o "$env:TEMP\muunna-light"
+Check "the command line makes files lighter (code $LASTEXITCODE)" ($LASTEXITCODE -eq 0)
+Get-ChildItem "$env:TEMP\muunna-light" | ForEach-Object { "      $($_.Name)  $((Get-Item "$dir\$($_.Name -replace ' - .*(\.\w+)$', '$1')" -ErrorAction Ignore).Length) -> $($_.Length)" }
+foreach ($n in 'grande.jpg', 'film.mp4') {
+    $made = Get-ChildItem "$env:TEMP\muunna-light\$($n.Split('.')[0])*" | Select-Object -First 1
+    Check "$n is lighter" ($made -and $made.Length -lt (Get-Item "$dir\$n").Length)
+}
+Check 'the originals are intact' (-not (Compare-Object $prints ($names | ForEach-Object { (Get-FileHash "$dir\$_").Hash })))
+
 '--- entries of the full right-click menu'
 $key = 'HKCU:\Software\Classes\SystemFileAssociations\.md\shell\Muunna'
 Check 'menu entry of .md' (Test-Path -LiteralPath $key)
@@ -40,6 +55,11 @@ $line = $command.Replace('%1', "$dir\guide.md")
 $exe, $rest = $line -split '(?<=\.exe")\s', 2
 $p = Start-Process $exe.Trim('"') $rest -PassThru -Wait
 Check "menu command makes the pdf next to the original (code $($p.ExitCode))" (Test-Path "$dir\guide.pdf")
+$command = (Get-ItemProperty -LiteralPath 'HKCU:\Software\Classes\SystemFileAssociations\.jpg\shell\Muunna\shell\90lighter\command').'(default)'
+"      runs: $command"
+$light, $words = $command.Replace('%1', "$dir\grande.jpg") -split '(?<=\.exe")\s', 2
+Quiet 'compression from the menu' 1 { Start-Process $light.Trim('"') $words -Wait }
+Check 'the menu makes a lighter copy beside the original' (Test-Path "$dir\grande - *.jpg")
 Quiet 'conversion' 1 { Start-Process $exe.Trim('"') $rest -Wait }
 Check 'a second time keeps the first result' (Test-Path "$dir\guide (2).pdf")
 
@@ -68,6 +88,20 @@ try {
 } catch { Check "button: $_" $false }
 Start-Sleep 2
 Shot 'window-done'
+Get-Process Muunna -ErrorAction Ignore | Stop-Process -Force
+
+'--- a video opens the window'
+Start-Process $app "--compress `"$dir\film.mp4`""
+try {
+    Check 'it is in the list' ([bool](Find 'film.mp4'))
+    Start-Sleep 1
+    Shot 'compress-files'
+    $test = New-Object Windows.Automation.AndCondition (New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::NameProperty), 'Compresser'), (New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ClassNameProperty), 'Button')
+    [Windows.Automation.AutomationElement]::RootElement.FindFirst('Descendants', $test).GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+    Check 'the lighter video is made' (WaitFor { Test-Path "$dir\film - *.mp4" } 40)
+    Start-Sleep 1
+    Shot 'compress-done'
+} catch { Check "compress: $_" $false }
 Get-Process Muunna -ErrorAction Ignore | Stop-Process -Force
 
 '--- right-click for real'

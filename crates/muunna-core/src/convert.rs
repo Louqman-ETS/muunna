@@ -163,14 +163,14 @@ fn free_name(dir: &Path, stem: &str, ext: &str) -> PathBuf {
 
 /// Stages the complete result beside the destination before claiming a name.
 /// An existing file is never replaced: the name gets a number instead.
-struct Pending {
-    tmp: PathBuf,
+pub(crate) struct Pending {
+    pub tmp: PathBuf,
     out: PathBuf,
     done: bool,
 }
 
 impl Pending {
-    fn new(out: &Path) -> Result<Pending> {
+    pub fn new(out: &Path) -> Result<Pending> {
         use std::sync::atomic::AtomicU32;
         static N: AtomicU32 = AtomicU32::new(0);
         if let Some(d) = out.parent().filter(|d| !d.as_os_str().is_empty()) {
@@ -181,7 +181,7 @@ impl Pending {
         Ok(Pending { tmp, out: out.to_path_buf(), done: false })
     }
 
-    fn commit(mut self) -> Result<PathBuf> {
+    pub fn commit(mut self) -> Result<PathBuf> {
         // Two conversions finishing together must not pick the same free name.
         let name = self.out.file_name().and_then(|n| n.to_str()).unwrap_or("file");
         let dot = name.strip_suffix(".tar.gz").map(str::len).or_else(|| name.rfind('.')).unwrap_or(name.len());
@@ -301,7 +301,7 @@ impl Drop for Pending {
     }
 }
 
-fn save(out: &Path, bytes: &[u8]) -> Result<PathBuf> {
+pub(crate) fn save(out: &Path, bytes: &[u8]) -> Result<PathBuf> {
     let p = Pending::new(out)?;
     std::fs::write(&p.tmp, bytes)?;
     p.commit()
@@ -610,9 +610,26 @@ pub fn common_targets(from: &[Format]) -> Vec<(Format, Fidelity)> {
 
 /// Entries of the right-click menu, decided from the names alone: a menu has to open at once,
 /// even on a slow network drive.
-pub fn menu_targets(files: &[PathBuf]) -> Vec<Format> {
+pub fn menu(files: &[PathBuf]) -> Menu {
     const LONGEST: usize = 9;
     let from: Option<Vec<Format>> = files.iter().map(|f| Format::from_name(f)).collect();
-    let Some(from) = from.filter(|f| !f.is_empty()) else { return Vec::new() };
-    common_targets(&from).into_iter().map(|t| t.0).take(LONGEST).collect()
+    let Some(from) = from.filter(|f| !f.is_empty()) else { return Menu::default() };
+    Menu {
+        formats: common_targets(&from).into_iter().map(|t| t.0).take(LONGEST).collect(),
+        lighter: from.iter().all(|f| crate::compress::offered(*f)),
+    }
+}
+
+/// What the right-click menu offers for a selection.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Menu {
+    pub formats: Vec<Format>,
+    /// Whether the files can be made lighter.
+    pub lighter: bool,
+}
+
+impl Menu {
+    pub fn is_empty(&self) -> bool {
+        self.formats.is_empty() && !self.lighter
+    }
 }

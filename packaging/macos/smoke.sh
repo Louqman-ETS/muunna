@@ -44,6 +44,20 @@ done
 "$cli" "$dir/guide.md" --to pdf -o "$dir/une.pdf"
 check "pdf -> docx" "$cli" "$dir/une.pdf" --to docx -o "$dir/retour.docx"
 
+echo "--- lighter files"
+"$cli" "$dir/photo.png" --to jpg -q 97 -o "$dir/grande.jpg"
+prints=$(cd "$dir" && shasum grande.jpg une.pdf film.mp4 photo.png rapport.docx)
+"$cli" --compress "$dir"/{grande.jpg,une.pdf,film.mp4,photo.png,rapport.docx} -o /tmp/muunna-light
+check "the command line makes files lighter" [ $? = 0 ]
+ls -l /tmp/muunna-light "$dir" | awk '{print "      " $5, $9, $10, $11, $12}'
+lighter() { local m; m=$(ls /tmp/muunna-light/"${1%.*}"* | head -1); [ -n "$m" ] && [ "$(stat -f %z "$m")" -lt "$(stat -f %z "$dir/$1")" ]; }
+check "the photo is lighter" lighter grande.jpg
+check "the video is lighter" lighter film.mp4
+check "the originals are intact" [ "$prints" = "$(cd "$dir" && shasum grande.jpg une.pdf film.mp4 photo.png rapport.docx)" ]
+open "$(python3 -c "import sys,urllib.parse as u; print('muunna://compress?file='+u.quote(sys.argv[1]))" "$dir/grande.jpg")"
+beside() { ls "$dir" | grep -q "^grande - "; }
+check "the Finder request makes a lighter copy beside the original" wait_for beside
+
 echo "--- request of the Finder extension"
 url=$(python3 -c "import sys,urllib.parse as u; print('muunna://convert?to=pdf&file='+u.quote(sys.argv[1]))" "$dir/guide.md")
 open "$url"
@@ -80,6 +94,17 @@ check "the Convert button makes files" wait_for more
 sleep 1
 shot window-done
 osascript -e 'tell application "Muunna" to quit' ; killall Muunna 2>/dev/null
+
+echo "--- a video opens the window"
+open "$(python3 -c "import sys,urllib.parse as u; print('muunna://compress?file='+u.quote(sys.argv[1]))" "$dir/film.mp4")"
+sleep 3
+shot compress-files
+osascript -e 'tell application "System Events" to tell process "Muunna" to key code 36'
+video() { ls "$dir" | grep -q "^film - "; }
+check "the lighter video is made" wait_for video
+sleep 1
+shot compress-done
+osascript -e 'tell application "Muunna" to quit'; killall Muunna 2>/dev/null; sleep 1
 
 echo "--- right-click for real"
 open -R "$dir/guide.md"

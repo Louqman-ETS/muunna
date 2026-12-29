@@ -1,7 +1,7 @@
 //! The window, made of standard AppKit controls: it follows the appearance, accent colour
 //! and accessibility settings of the Mac.
 
-use muunna_app::model::{Event, Item, Model, Status};
+use muunna_app::model::{Event, Item, Mode, Model, Status};
 use muunna_app::text;
 use muunna_app::update::{self, State, Trouble};
 use objc2::rc::Retained;
@@ -29,6 +29,7 @@ struct Views {
     table: Retained<NSTableView>,
     head: Retained<NSTextField>,
     hint: Retained<NSTextField>,
+    modes: Retained<NSPopUpButton>,
     formats: Retained<NSPopUpButton>,
     folder: Retained<NSPopUpButton>,
     bar: Retained<NSProgressIndicator>,
@@ -119,11 +120,19 @@ define_class!(
             let hit = self.ivars().model.borrow().items.get(row).map(|i| (i.id, i.status.clone()));
             match hit {
                 Some((_, Status::Done(files))) => reveal(&files),
+                Some((_, Status::Lighter(file, ..))) => reveal(&[file]),
                 Some((id, _)) => {
                     self.ivars().model.borrow_mut().remove(id);
                     self.refresh();
                 }
                 None => {}
+            }
+        }
+
+        #[unsafe(method(modeChosen:))]
+        fn mode_chosen(&self, sender: &NSPopUpButton) {
+            if let Some(m) = usize::try_from(sender.indexOfSelectedItem()).ok().and_then(|i| Mode::ALL.get(i)) {
+                self.set_mode(*m);
             }
         }
 
@@ -350,6 +359,11 @@ impl Window {
         self.refresh();
     }
 
+    pub fn set_mode(&self, mode: Mode) {
+        self.ivars().model.borrow_mut().set_mode(mode);
+        self.refresh();
+    }
+
     fn apply(&self, list: Vec<Event>) {
         for e in list {
             self.ivars().model.borrow_mut().apply(e);
@@ -465,11 +479,15 @@ impl Window {
         scroll.setHasVerticalScroller(true);
         scroll.setDrawsBackground(false);
 
+        let modes = self.popup(sel!(modeChosen:));
+        for m in Mode::ALL {
+            modes.addItemWithTitle(&ns(m.label()));
+        }
         let formats = self.popup(sel!(formatChosen:));
         let folder = self.popup(sel!(folderChosen:));
         let act = self.button(text::convert(), sel!(startOrStop:));
         act.setKeyEquivalent(&ns("\r"));
-        let controls = stack(&[&label(text::convert_to(), mtm), &formats, &folder, &NSView::new(mtm), &act], false, 8.0, mtm);
+        let controls = stack(&[&modes, &formats, &folder, &NSView::new(mtm), &act], false, 8.0, mtm);
         let bar = NSProgressIndicator::new(mtm);
         bar.setIndeterminate(false);
         let hint = label("", mtm);
@@ -487,6 +505,7 @@ impl Window {
             table,
             head,
             hint,
+            modes,
             formats,
             folder,
             bar,
@@ -506,6 +525,10 @@ impl Window {
         v.add.setEnabled(!m.running);
         v.clear.setEnabled(!m.running);
 
+        v.modes.selectItemAtIndex(Mode::ALL.iter().position(|o| *o == m.mode).unwrap_or(0) as isize);
+        v.modes.setEnabled(!m.running);
+        // Compressing keeps the format: nothing to choose then.
+        v.formats.setHidden(m.mode != Mode::Convert);
         v.formats.removeAllItems();
         for c in &m.choices {
             v.formats.addItemWithTitle(&ns(text::format(c.0)));
@@ -532,7 +555,7 @@ impl Window {
         v.bar.setDoubleValue(done as f64);
         v.hint.setHidden(m.running || !m.approximate());
         v.hint.setStringValue(&ns(text::approximate()));
-        v.act.setTitle(&ns(if m.running { text::cancel() } else { text::convert() }));
+        v.act.setTitle(&ns(if m.running { text::cancel() } else { m.mode.verb() }));
         v.act.setEnabled(m.running || m.can_start());
         let state = update::state();
         let act = match &state {
@@ -587,7 +610,7 @@ impl Window {
                 unsafe { p.startAnimation(None) };
                 Retained::into_super(p)
             }
-            Status::Done(_) => {
+            Status::Done(_) | Status::Lighter(..) => {
                 let b = self.button(text::show_result(), sel!(rowAction:));
                 b.setTag(row);
                 b.setControlSize(NSControlSize::Small);

@@ -3,7 +3,8 @@
 # Muunna
 
 A fast, native file converter for macOS and Windows. Right-click a file, choose **Convert**, pick a format:
-the result appears next to the original, which is never modified.
+the result appears next to the original, which is never modified. **Compress** makes files lighter without a visible
+difference.
 
 - **Private.** Files never leave the computer. No account, no tracking.
 - **Native.** AppKit on macOS, WinUI 3 on Windows. No web page in disguise.
@@ -32,6 +33,22 @@ headers with page numbers, links. What Word cannot hold (drawings, turned text) 
 place. *Approximate* results keep the text, headings, lists, tables and pictures, not the exact layout.
 Not there yet: equations and charts of Word files, and reading the text of a scan.
 
+## Compress
+
+*Compress* makes a lighter copy in the same format, and measures each picture against the original: the lightest
+version that still looks the same is kept, and nothing is written when there is nothing to gain.
+
+| Files | What happens |
+|---|---|
+| JPEG, WebP | encoded again at the lowest quality that looks the same; details of the camera are kept |
+| PNG, BMP, TGA, PPM | packed without any loss, or with fewer colours when no difference can be seen (BMP, TGA and PPM become PNG) |
+| PDF | its pictures and its inner parts; each page is drawn before and after, and compared |
+| Word, Excel, PowerPoint, OpenDocument, EPUB | their pictures; the rest is only packed better |
+| mp4, mov (on Windows, mov becomes mp4) | encoded again by the system; with [FFmpeg](https://ffmpeg.org) installed the result is lighter, and mkv and avi work as well |
+| WAV, AIFF | FLAC, without any loss |
+
+Signed or protected documents are left alone. mp3, m4a and other sounds already packed as well.
+
 ## The right-click menu
 
 - **Windows 10**: *Convert* is in the menu.
@@ -46,6 +63,31 @@ Muunna looks on GitHub for a newer version a few times a day at most, downloads 
 the fingerprint GitHub gives and installs it when it is closed. Nothing about you or your files is sent. *Automatic
 updates* in the window (Windows) or in the Muunna menu (macOS) turns this off: Muunna then never uses the network.
 
+## Standalone CLI archive
+
+Run `cargo build --release --locked -p muunna-cli --target-dir target` from the repository
+root on the target OS and architecture. The Python 3 script packages that native build
+as `muunna-cli` to distinguish it from the desktop app. The ZIP in `target/cli` includes
+the licence and third-party notices. Extract it into a new folder.
+
+On Windows with PowerShell
+
+```powershell
+$zip = python packaging/cli.py
+Expand-Archive -LiteralPath $zip -DestinationPath cli
+.\cli\muunna-cli.exe formats pdf
+```
+
+On macOS
+
+```sh
+zip=$(python3 packaging/cli.py)
+unzip -n "$zip" -d cli
+./cli/muunna-cli formats pdf
+```
+
+Use this executable in place of `muunna` in the examples below.
+
 ## Command line
 
 `cargo build --release -p muunna-cli` makes a separate program, for scripts:
@@ -53,8 +95,27 @@ updates* in the window (Windows) or in the Muunna menu (macOS) turns this off: M
 ```
 muunna report.docx --to pdf
 muunna *.png --to webp -o converted/
+muunna --compress photo.jpg report.pdf
 muunna formats pdf
 ```
+
+For scripts, `muunna --jsonl --to csv -- a.tsv b.tsv` writes one JSON object per completed
+input to stdout. Paths must be UTF-8. Results can arrive in any order. The zero-based
+`index` identifies the input even when a path occurs twice.
+
+```jsonl
+{"version":1,"index":0,"input":"a.tsv","status":"ok","files":["a (2).csv"]}
+{"version":1,"index":1,"input":"b.tsv","status":"error","error":{"code":"io"},"partial_outputs_possible":true}
+```
+
+`files` lists all paths actually written. A failed conversion may already have written
+some files. After an interruption, missing indices have an unknown outcome. Exit codes
+are 0 for success, 1 if any conversion failed and 2 for command or reporting errors.
+
+`muunna formats pdf --jsonl` reports the source extension and the available targets.
+Each target has a `format` and a `fidelity` of `faithful`, `rebuilt` or `approximate`.
+Omit `pdf` for one record per known format. A known format can have an empty `targets`
+list, for example when FFmpeg or LibreOffice is missing. An unknown extension exits with 2.
 
 ## Build
 

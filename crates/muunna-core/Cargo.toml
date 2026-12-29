@@ -7,17 +7,25 @@ license.workspace = true
 
 [dependencies]
 calamine = "0.41.0"
+claxon = "0.4.3"
 csv = "1.4.0"
 encoding_rs = "0.8.44"
+fast-ssim2 = { version = "0.10.1", features = ["rayon"] }
+flacenc = { version = "0.5.1", default-features = false, features = ["par"] }
 flate2 = "1.2.0"
 hayro = "0.10"
 html5ever = "0.40.1"
 image = { version = "0.25.10", default-features = false, features = ["avif", "bmp", "gif", "ico", "jpeg", "png", "pnm", "qoi", "rayon", "tga", "tiff", "webp"] }
 jpeg-encoder = "0.7.1"
 krilla = "0.8.2"
+libdeflater = "1.27.1"
+lopdf = { version = "0.48.0", default-features = false, features = ["rayon"] }
 markup5ever_rcdom = "0.40.1"
+mozjpeg-sys = { version = "2.2.3", default-features = false, features = ["parallel", "unwinding", "nasm_simd"] }
+oxipng = { version = "10", default-features = false, features = ["parallel"] }
 percent-encoding = "2.3.2"
 pulldown-cmark = "0.13.6"
+quantizr = "1.4"
 rayon = "1.12.0"
 resvg = "0.51.0"
 roxmltree = "0.21.3"
@@ -38,10 +46,19 @@ yaml_serde = "0.10.7"
 zip = { version = "9.10.1", default-features = false, features = ["deflate", "deflate64", "bzip2", "lzma"] }
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.101", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_Graphics_Imaging", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant"] }
+windows = { version = "0.101", features = ["Foundation_Collections", "Graphics_Imaging", "Media_Core", "Media_Editing", "Media_MediaProperties", "Media_Transcoding", "Storage_FileProperties", "Storage_Streams", "Win32_Foundation", "Win32_Graphics_Imaging", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant"] }
 
 [target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
 rustix = { version = "1.1", features = ["fs"] }
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+objc2 = "0.6"
+objc2-av-foundation = { version = "0.3", features = ["objc2-core-graphics", "objc2-core-media"] }
+objc2-core-foundation = "0.3"
+objc2-core-graphics = "0.3"
+objc2-core-media = "0.3"
+objc2-core-video = "0.3"
+objc2-foundation = "0.3"
 
 [dev-dependencies]
 serde_json = "1"
