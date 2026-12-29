@@ -119,6 +119,7 @@ Old; Again; Remove-Item "$folder\ready.txt" -ErrorAction Ignore
 Serve 'wrong'
 Start-Process $app '--update' -Wait
 Start-Sleep 3
+Check 'is downloaded' ([bool](Select-String -Path dist\server.txt -Pattern '8128.*200' -Quiet))
 Check 'is never installed' ((Now) -ne $new -and -not (Test-Path "$folder\ready.txt") -and -not (Test-Path "$folder\*.exe"))
 Get-Content dist\server.txt | Select-Object -Last 4
 if (Test-Path "$folder\install.log") { Get-Content "$folder\install.log" | Select-String 'error|abort|in use' | Select-Object -First 10 }

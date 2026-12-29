@@ -32,7 +32,8 @@ plutil -replace CFBundleShortVersionString -string 0.0.1 /tmp/old.app/Contents/I
 codesign --force --sign - /tmp/old.app
 
 server=
-serve() { [ -n "$server" ] && kill "$server"; python3 packaging/update-server.py 8127 "$dmg" "$@" > dist/server.txt & server=$!; sleep 2; }
+answers() { curl -s -o /dev/null --max-time 2 http://127.0.0.1:8127/; }
+serve() { [ -n "$server" ] && kill "$server"; python3 packaging/update-server.py 8127 "$dmg" "$@" > dist/server.txt & server=$!; wait_for answers || echo "FAIL  no server"; }
 old() { killall Muunna 2>/dev/null; sleep 1; rm -rf $app; ditto /tmp/old.app $app; }
 now() { plutil -extract CFBundleShortVersionString raw $app/Contents/Info.plist 2>/dev/null; }
 is_new() { [ "$(now)" = "$version" ]; }
@@ -94,6 +95,7 @@ echo "--- a file that is not the right one"
 old; again; rm -f "$folder/ready.txt"
 serve wrong
 $app/Contents/MacOS/Muunna --update
+check "is downloaded" grep -q "8128.*200" dist/server.txt
 check "is never installed" [ "$(now)" = 0.0.1 ]
 tail -4 dist/server.txt
 log show --last 4m --style compact --predicate 'eventMessage CONTAINS[c] "muunna" AND (eventMessage CONTAINS "kTCCServiceSystemPolicyAppBundles" OR eventMessage CONTAINS "prevented")' | tail -8 | cut -c1-300
