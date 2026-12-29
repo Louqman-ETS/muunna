@@ -6,6 +6,8 @@ Check for an existing report first. Use `[Area] Short description` for the title
 for example `[Markdown] Image links break when file names contain spaces`.
 For bugs, attach a small file that shows the problem. Remove anything private from it first.
 
+Pick the template that fits: *Bug report*, *Idea*, or *New format* for a conversion that is missing.
+
 ## Pull requests
 
 Keep each change focused. Use a Conventional Commits title in English, `type(scope): description`.
