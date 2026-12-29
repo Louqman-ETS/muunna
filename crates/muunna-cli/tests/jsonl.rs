@@ -6,6 +6,23 @@ fn records(bytes: &[u8]) -> Vec<Value> {
 }
 
 #[test]
+fn formats_report_the_local_targets_and_fidelity() {
+    let list = |args: &[&str]| Command::new(env!("CARGO_BIN_EXE_muunna"))
+        .args(["formats", "--jsonl"]).args(args).output().unwrap();
+    let all = records(&list(&[]).stdout);
+    assert_eq!(all.len(), muunna_core::Format::ALL.len());
+    let pdf = &records(&list(&["pdf"]).stdout)[0];
+    assert_eq!(pdf, all.iter().find(|r| r["source"] == "pdf").unwrap());
+    let targets = pdf["targets"].as_array().unwrap();
+    for (ext, level) in [("docx", "rebuilt"), ("md", "approximate"), ("png", "faithful")] {
+        assert!(targets.iter().any(|t| t["format"] == ext && t["fidelity"] == level));
+    }
+    let unknown = list(&["unknown"]);
+    assert_eq!(unknown.status.code(), Some(2));
+    assert!(unknown.stdout.is_empty());
+}
+
+#[test]
 fn mixed_batch_reports_each_input_and_every_actual_path() {
     let dir = std::env::temp_dir().join(format!("muunna-jsonl-{}", std::process::id()));
     fs::create_dir(&dir).unwrap();

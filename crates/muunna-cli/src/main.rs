@@ -13,7 +13,7 @@ const HELP: &str = "Convert files from one format to another, offline.
 
 Usage:
   muunna <file>... --to <format> [options]
-  muunna formats [<extension>]
+  muunna formats [<extension>] [--jsonl]
 
 Options:
   -t, --to <format>      Target format: pdf, docx, png, xlsx...
@@ -21,7 +21,7 @@ Options:
   -q, --quality <1-100>  Quality of lossy pictures and videos (default 88)
       --dpi <number>     Resolution of pages turned into pictures (default 150)
   -j, --jobs <number>    Conversions run at the same time (default: all cores)
-      --jsonl            Print one JSON line per input file
+      --jsonl            Print one JSON line per input file or source format
   -h, --help             Show this help
   -V, --version          Show the version
 
@@ -76,10 +76,10 @@ fn run() -> Result<bool, String> {
         }
     }
     if inputs.first().is_some_and(|i| i.as_os_str() == "formats") && to.is_none() {
-        if jsonl {
-            return Err("--jsonl requires a conversion".into());
+        if jsonl && inputs.len() > 2 {
+            return Err("formats accepts at most one extension".into());
         }
-        return formats(inputs.get(1));
+        return formats(inputs.get(1), jsonl);
     }
     if inputs.is_empty() {
         return Err(format!("no file given\n\n{HELP}"));
@@ -145,8 +145,21 @@ fn error_code(error: &Error) -> &'static str {
     }
 }
 
-fn formats(ext: Option<&PathBuf>) -> Result<bool, String> {
+fn formats(ext: Option<&PathBuf>, jsonl: bool) -> Result<bool, String> {
     let show = |f: Format| {
+        if jsonl {
+            let list: Vec<_> = targets(f).into_iter().map(|(t, q)| {
+                let fidelity = match q {
+                    Fidelity::Faithful => "faithful",
+                    Fidelity::Rebuilt => "rebuilt",
+                    Fidelity::Approximate => "approximate",
+                };
+                json!({"format": t.ext(), "fidelity": fidelity})
+            }).collect();
+            let mut record = json!({"version": 1, "source": f.ext()});
+            record["targets"] = serde_json::Value::Array(list);
+            return emit(record);
+        }
         let t: Vec<String> = targets(f)
             .into_iter()
             .map(|(t, q)| format!("{}{}", t.ext(), if q == Fidelity::Approximate { "~" } else { "" }))
@@ -154,15 +167,18 @@ fn formats(ext: Option<&PathBuf>) -> Result<bool, String> {
         if !t.is_empty() {
             println!("{:<8} {}", f.ext(), t.join(" "));
         }
+        Ok(())
     };
     if let Some(e) = ext {
         let e = e.to_string_lossy();
-        show(Format::from_ext(&e).ok_or(format!("unknown format: {e}"))?);
+        show(Format::from_ext(&e).ok_or(format!("unknown format: {e}"))?)?;
         return Ok(true);
     }
     for k in [Kind::Document, Kind::Sheet, Kind::Data, Kind::Image, Kind::Archive, Kind::Audio, Kind::Video] {
-        Format::ALL.iter().copied().filter(|f| f.kind() == k).for_each(show);
+        Format::ALL.iter().copied().filter(|f| f.kind() == k).try_for_each(show)?;
     }
-    println!("\n~ approximate: the layout is rebuilt from what is on the page, check the result.");
+    if !jsonl {
+        println!("\n~ approximate: the layout is rebuilt from what is on the page, check the result.");
+    }
     Ok(true)
 }

@@ -69,6 +69,11 @@ input to stdout. Paths must be UTF-8. Results can arrive in any order. The zero-
 some files. After an interruption, missing indices have an unknown outcome. Exit codes
 are 0 for success, 1 if any conversion failed and 2 for command or reporting errors.
 
+`muunna formats pdf --jsonl` reports the source extension and the available targets.
+Each target has a `format` and a `fidelity` of `faithful`, `rebuilt` or `approximate`.
+Omit `pdf` for one record per known format. A known format can have an empty `targets`
+list, for example when FFmpeg or LibreOffice is missing. An unknown extension exits with 2.
+
 ## Build
 
 Needs [Rust](https://rustup.rs) 1.95 or later.
