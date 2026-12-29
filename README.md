@@ -46,6 +46,31 @@ Muunna looks on GitHub for a newer version a few times a day at most, downloads 
 the fingerprint GitHub gives and installs it when it is closed. Nothing about you or your files is sent. *Automatic
 updates* in the window (Windows) or in the Muunna menu (macOS) turns this off: Muunna then never uses the network.
 
+## Standalone CLI archive
+
+Run `cargo build --release --locked -p muunna-cli --target-dir target` from the repository
+root on the target OS and architecture. The Python 3 script packages that native build
+as `muunna-cli` to distinguish it from the desktop app. The ZIP in `target/cli` includes
+the licence and third-party notices. Extract it into a new folder.
+
+On Windows with PowerShell
+
+```powershell
+$zip = python packaging/cli.py
+Expand-Archive -LiteralPath $zip -DestinationPath cli
+.\cli\muunna-cli.exe formats pdf
+```
+
+On macOS
+
+```sh
+zip=$(python3 packaging/cli.py)
+unzip -n "$zip" -d cli
+./cli/muunna-cli formats pdf
+```
+
+Use this executable in place of `muunna` in the examples below.
+
 ## Command line
 
 `cargo build --release -p muunna-cli` makes a separate program, for scripts:
