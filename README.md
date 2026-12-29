@@ -56,6 +56,19 @@ muunna *.png --to webp -o converted/
 muunna formats pdf
 ```
 
+For scripts, `muunna --jsonl --to csv -- a.tsv b.tsv` writes one JSON object per completed
+input to stdout. Paths must be UTF-8. Results can arrive in any order. The zero-based
+`index` identifies the input even when a path occurs twice.
+
+```jsonl
+{"version":1,"index":0,"input":"a.tsv","status":"ok","files":["a (2).csv"]}
+{"version":1,"index":1,"input":"b.tsv","status":"error","error":{"code":"io"},"partial_outputs_possible":true}
+```
+
+`files` lists all paths actually written. A failed conversion may already have written
+some files. After an interruption, missing indices have an unknown outcome. Exit codes
+are 0 for success, 1 if any conversion failed and 2 for command or reporting errors.
+
 ## Build
 
 Needs [Rust](https://rustup.rs) 1.95 or later.
