@@ -1,9 +1,11 @@
 //! Puts what a slide holds at its place.
 
+use super::lines::{self, Edge};
+use super::shapes::{self, Piece};
 use super::theme::Fill;
 use crate::word::fonts::Fonts;
 use crate::word::layout::{Engine, Flow, Op, Page, Strip, moved};
-use crate::word::model::{Border, BorderKind, Doc, Item, Line, Outline, Paint, RunFmt, VAlign};
+use crate::word::model::{BorderKind, Doc, Item, Line, Paint, RunFmt, VAlign};
 use std::cell::OnceCell;
 use std::rc::Rc;
 
@@ -26,8 +28,10 @@ pub struct Part {
 
 pub enum What {
     Nothing,
-    Shape { outline: Rc<Outline>, fill: Option<Rc<Paint>>, line: Option<Border> },
-    Picture { id: usize, fill: Fill, outline: Rc<Outline>, mirror: (bool, bool), line: Option<Border> },
+    Shape { form: Vec<Piece>, fill: Option<Paint>, line: Option<Edge> },
+    Picture { id: usize, fill: Fill, form: Vec<Piece>, mirror: (bool, bool), line: Option<Edge> },
+    /// The background of the slide, seen through a shape.
+    Through { back: Box<What>, form: Vec<Piece>, line: Option<Edge> },
     /// Widths of the columns, then the height and the cells of each row.
     Table(Vec<f32>, Vec<(f32, Vec<Cell>)>),
 }
@@ -100,7 +104,7 @@ pub fn run(doc: &Doc, sheets: &[Sheet]) -> (Vec<Page>, Fonts) {
         .map(|s| {
             let mut ops = Vec::new();
             for p in &s.parts {
-                part(&mut eng, p, &mut ops);
+                part(&mut eng, p, (s.w, s.h), &mut ops);
             }
             Page { w: s.w, h: s.h, ops }
         })
@@ -108,34 +112,26 @@ pub fn run(doc: &Doc, sheets: &[Sheet]) -> (Vec<Page>, Fonts) {
     (pages, eng.fonts)
 }
 
-fn part<'d>(eng: &mut Engine<'d>, p: &'d Part, out: &mut Vec<Op>) {
+fn part<'d>(eng: &mut Engine<'d>, p: &'d Part, slide: (f32, f32), out: &mut Vec<Op>) {
     let turned = p.turn.abs() > 0.05;
     let (x, y) = if turned { (-p.w / 2.0, -p.h / 2.0) } else { (p.x, p.y) };
     let mut own = Vec::new();
     match &p.what {
-        What::Nothing => {}
-        What::Shape { outline, fill, line } => {
-            if fill.is_some() || line.is_some() {
-                own.push(Op::Shape { outline: outline.clone(), x, y, w: p.w, h: p.h, fill: fill.clone(), line: *line, heads: (false, false) });
-            }
-        }
-        What::Picture { id, fill, outline, mirror, line } => {
-            let plain = outline.rect && fill.tile.is_none() && fill.opacity >= 0.999 && *mirror == (false, false);
-            let pictures = |x: f32, y: f32| match fill.tile {
-                Some(t) => tiles(eng.doc, *id, t, x, y, p.w, p.h),
-                None => vec![Op::Image { id: *id, x, y, w: p.w, h: p.h, crop: fill.crop }],
-            };
-            if plain {
-                own.extend(pictures(x, y));
-            } else {
-                let (cx, cy) = (p.w / 2.0, p.h / 2.0);
-                own.push(Op::Within { ops: Rc::new(pictures(-cx, -cy)), x: x + cx, y: y + cy, clip: Some((outline.clone(), -cx, -cy)), mirror: *mirror, opacity: fill.opacity });
-            }
-            if line.is_some() {
-                own.push(Op::Shape { outline: outline.clone(), x, y, w: p.w, h: p.h, fill: None, line: *line, heads: (false, false) });
-            }
-        }
         What::Table(cols, rows) => table(eng, cols, rows, x, y, &mut own),
+        What::Through { back, form, line } => {
+            let mut all = Vec::new();
+            drawing(eng.doc, back, [0.0, 0.0, slide.0, slide.1], &mut all);
+            let middle = (p.x + p.w / 2.0, p.y + p.h / 2.0);
+            let mut ops = vec![Op::Group(Rc::new(all), -middle.0, -middle.1)];
+            if turned {
+                // The shape turns, and not what stands behind it.
+                ops = vec![Op::Turn { ops: Rc::new(ops), x: 0.0, y: 0.0, angle: -p.turn }];
+            }
+            let clip = Some((Rc::new(shapes::whole(form)), -p.w / 2.0, -p.h / 2.0));
+            own.push(Op::Within { ops: Rc::new(ops), x: x + p.w / 2.0, y: y + p.h / 2.0, clip, mirror: (false, false), opacity: 1.0 });
+            edges(form, line.as_ref(), [x, y, p.w, p.h], &mut own);
+        }
+        what => drawing(eng.doc, what, [x, y, p.w, p.h], &mut own),
     }
     if let Some(t) = &p.text {
         text(eng, t, x, y, p.w, p.h, &mut own);
@@ -144,6 +140,43 @@ fn part<'d>(eng: &mut Engine<'d>, p: &'d Part, out: &mut Vec<Op>) {
         out.push(Op::Turn { ops: Rc::new(own), x: p.x + p.w / 2.0, y: p.y + p.h / 2.0, angle: p.turn });
     } else {
         out.extend(own);
+    }
+}
+
+/// A shape or a picture in its box: left, top, width and height.
+fn drawing(doc: &Doc, what: &What, [x, y, w, h]: [f32; 4], out: &mut Vec<Op>) {
+    match what {
+        What::Shape { form, fill, line } => {
+            for p in form {
+                if let Some((fill, by)) = fill.as_ref().zip(p.fill) {
+                    let fill = if by == 0.0 { fill.clone() } else { shapes::shaded(fill, by) };
+                    out.push(Op::Shape { outline: p.outline.clone(), x, y, w, h, fill: Some(Rc::new(fill)), line: None, heads: (false, false) });
+                }
+                edges(std::slice::from_ref(p), line.as_ref(), [x, y, w, h], out);
+            }
+        }
+        What::Picture { id, fill, form, mirror, line } => {
+            let plain = matches!(form.as_slice(), [p] if p.outline.rect) && fill.tile.is_none() && fill.opacity >= 0.999 && *mirror == (false, false);
+            let pictures = |x: f32, y: f32| match fill.tile {
+                Some(t) => tiles(doc, *id, t, x, y, w, h),
+                None => vec![Op::Image { id: *id, x, y, w, h, crop: fill.crop }],
+            };
+            if plain {
+                out.extend(pictures(x, y));
+            } else {
+                let (cx, cy) = (w / 2.0, h / 2.0);
+                out.push(Op::Within { ops: Rc::new(pictures(-cx, -cy)), x: x + cx, y: y + cy, clip: Some((Rc::new(shapes::whole(form)), -cx, -cy)), mirror: *mirror, opacity: fill.opacity });
+            }
+            edges(form, line.as_ref(), [x, y, w, h], out);
+        }
+        _ => {}
+    }
+}
+
+/// The line of a shape, around the pieces that have one.
+fn edges(form: &[Piece], line: Option<&Edge>, at: [f32; 4], out: &mut Vec<Op>) {
+    if let Some(l) = line {
+        form.iter().filter(|p| p.line).for_each(|p| lines::trace(&p.outline, l, at, out));
     }
 }
 

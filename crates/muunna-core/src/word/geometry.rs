@@ -55,26 +55,26 @@ impl Names {
 }
 
 #[derive(Default)]
-struct Path {
-    out: Outline,
-    at: (f32, f32),
+pub struct Path {
+    pub out: Outline,
+    pub at: (f32, f32),
 }
 
 impl Path {
-    fn go(&mut self, x: f32, y: f32) {
+    pub fn go(&mut self, x: f32, y: f32) {
         self.at = (x, y);
         self.out.segs.push(Seg::Move(x, y));
     }
-    fn to(&mut self, x: f32, y: f32) {
+    pub fn to(&mut self, x: f32, y: f32) {
         self.at = (x, y);
         self.out.segs.push(Seg::Line(x, y));
     }
-    fn curve(&mut self, a: (f32, f32), b: (f32, f32), c: (f32, f32)) {
+    pub fn curve(&mut self, a: (f32, f32), b: (f32, f32), c: (f32, f32)) {
         self.at = c;
         self.out.segs.push(Seg::Curve([a.0, a.1, b.0, b.1, c.0, c.1]));
     }
     /// An arc of an ellipse that starts where the pen is; angles in degrees.
-    fn arc(&mut self, rx: f32, ry: f32, start: f32, sweep: f32) {
+    pub fn arc(&mut self, rx: f32, ry: f32, start: f32, sweep: f32) {
         // More than two turns is a mistake in the file, and would take all the memory.
         let sweep = sweep.clamp(-720.0, 720.0);
         let n = (sweep.abs() / 90.0).ceil().max(1.0);
@@ -90,14 +90,14 @@ impl Path {
             a = b;
         }
     }
-    fn close(&mut self) {
+    pub fn close(&mut self) {
         self.out.segs.push(Seg::Close);
     }
-    fn polygon(mut self, p: &[(f32, f32)]) -> Outline {
+    pub fn polygon(mut self, p: &[(f32, f32)]) -> Outline {
         self.poly(p);
         self.out
     }
-    fn poly(&mut self, p: &[(f32, f32)]) {
+    pub fn poly(&mut self, p: &[(f32, f32)]) {
         for (i, (x, y)) in p.iter().enumerate() {
             if i == 0 { self.go(*x, *y) } else { self.to(*x, *y) }
         }
@@ -107,8 +107,27 @@ impl Path {
 
 /// A shape drawn point by point.
 pub fn custom(n: Node, w: f32, h: f32) -> Option<Outline> {
+    let mut all = Outline::default();
+    for (o, fill, _) in paths(n, w, h, false) {
+        all.segs.extend(o.segs);
+        all.open |= fill == Some("none");
+    }
+    (!all.segs.is_empty()).then_some(all)
+}
+
+/// The angle that an ellipse needs so that its point is seen at this one from the middle, in degrees.
+pub fn seen(rx: f32, ry: f32, angle: f32) -> f32 {
+    let t = angle.to_radians();
+    let found = (rx * t.sin()).atan2(ry * t.cos()).to_degrees();
+    if found.is_finite() { found + 360.0 * ((angle - found) / 360.0).round() } else { angle }
+}
+
+/// The paths of a shape drawn point by point: how each one is filled, and whether it has a line.
+/// The angles of its arcs may be those seen from the middle, as in Office.
+pub fn paths<'a>(n: Node<'a, '_>, w: f32, h: f32, as_seen: bool) -> Vec<(Outline, Option<&'a str>, bool)> {
+    let mut list = Vec::new();
     let mut out = Path::default();
-    for p in elements(child(n, "pathLst")?) {
+    for p in child(n, "pathLst").iter().flat_map(|l| elements(*l)) {
         let size = |k: &str, d: f32| attr(p, k).and_then(|v| v.parse::<f32>().ok()).filter(|v| *v > 0.0).unwrap_or(d);
         // Without a size of its own, a path counts in the units of the file.
         let (pw, ph) = (size("w", w * 12700.0), size("h", h * 12700.0));
@@ -134,17 +153,20 @@ pub fn custom(n: Node, w: f32, h: f32) -> Option<Outline> {
                 }
                 ("arcTo", _) => {
                     let g = |k: &str| names.get(attr(c, k).unwrap_or("0"));
-                    out.arc(g("wR") * kx, g("hR") * ky, g("stAng") / 60000.0, g("swAng") / 60000.0);
+                    let (rx, ry, mut from, turn) = (g("wR"), g("hR"), g("stAng") / 60000.0, g("swAng") / 60000.0);
+                    let mut to = from + turn;
+                    if as_seen && turn.abs() < 720.0 {
+                        (from, to) = (seen(rx, ry, from), seen(rx, ry, to));
+                    }
+                    out.arc(rx * kx, ry * ky, from, to - from);
                 }
                 ("close", _) => out.close(),
                 _ => {}
             }
         }
-        if attr(p, "fill") == Some("none") {
-            out.out.open = true;
-        }
+        list.push((std::mem::take(&mut out.out), attr(p, "fill"), !matches!(attr(p, "stroke"), Some("0" | "false"))));
     }
-    (!out.out.segs.is_empty()).then_some(out.out)
+    list
 }
 
 /// The path of an old drawing, in the units of its own grid.
@@ -482,7 +504,7 @@ impl Outline {
         self.each(|x, y| (x, h - y));
     }
 
-    fn each(&mut self, f: impl Fn(f32, f32) -> (f32, f32)) {
+    pub fn each(&mut self, f: impl Fn(f32, f32) -> (f32, f32)) {
         for s in &mut self.segs {
             match s {
                 Seg::Move(x, y) | Seg::Line(x, y) => (*x, *y) = f(*x, *y),

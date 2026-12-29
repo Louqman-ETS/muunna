@@ -17,6 +17,8 @@ pub enum Op {
     Line { a: (f32, f32), b: (f32, f32), width: f32, color: Rgb, kind: BorderKind },
     Image { id: usize, x: f32, y: f32, w: f32, h: f32, crop: [f32; 4] },
     Shape { outline: Rc<Outline>, x: f32, y: f32, w: f32, h: f32, fill: Option<Rc<Paint>>, line: Option<Border>, heads: (bool, bool) },
+    /// The line of an outline, drawn with a pen of its own.
+    Trace { outline: Rc<Outline>, x: f32, y: f32, w: f32, h: f32, pen: Rc<Pencil> },
     /// The same around a point, turned by some degrees.
     Turn { ops: Rc<Vec<Op>>, x: f32, y: f32, angle: f32 },
     /// The same around a point, seen through an outline placed from there, mirrored or faded.
@@ -248,7 +250,7 @@ pub fn moved(op: &Op, dx: f32, dy: f32) -> Op {
             t.x += dx;
             t.y += dy;
         }
-        Op::Rect { x, y, .. } | Op::Image { x, y, .. } | Op::Shape { x, y, .. } | Op::Turn { x, y, .. } | Op::Within { x, y, .. } | Op::Link { x, y, .. } | Op::Group(_, x, y) => {
+        Op::Rect { x, y, .. } | Op::Image { x, y, .. } | Op::Shape { x, y, .. } | Op::Trace { x, y, .. } | Op::Turn { x, y, .. } | Op::Within { x, y, .. } | Op::Link { x, y, .. } | Op::Group(_, x, y) => {
             *x += dx;
             *y += dy;
         }

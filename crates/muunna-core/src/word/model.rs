@@ -376,6 +376,30 @@ pub struct Outline {
     pub rect: bool,
 }
 
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Cap {
+    Flat,
+    Round,
+    Square,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Join {
+    Round,
+    Bevel,
+    Miter,
+}
+
+/// What draws the line of a shape. Dashes and gaps are in points.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Pencil {
+    pub width: f32,
+    pub paint: Paint,
+    pub dash: Vec<f32>,
+    pub cap: Cap,
+    pub join: Join,
+}
+
 /// How a shape is filled.
 #[derive(Clone, PartialEq, Debug)]
 pub enum Paint {
