@@ -249,6 +249,8 @@ pub struct RunFmt {
     pub color: Option<Rgb>,
     /// From 0, which leaves the place of the text empty, to 1.
     pub opacity: f32,
+    /// The colour and the opacity of the outline of the letters.
+    pub edge: Option<(Rgb, f32)>,
     pub back: Option<Rgb>,
     pub sup: bool,
     pub sub: bool,
@@ -281,6 +283,7 @@ impl Default for RunFmt {
             double_strike: false,
             color: None,
             opacity: 1.0,
+            edge: None,
             back: None,
             sup: false,
             sub: false,

@@ -175,8 +175,7 @@ mod tests {
             )
         };
         let red = |a: u32| format!(r#"<a:solidFill><a:srgbClr val="FF0000"><a:alpha val="{a}"/></a:srgbClr></a:solidFill>"#);
-        let hollow = format!("<a:ln>{}</a:ln><a:noFill/>", red(100_000));
-        let looks = ["<a:noFill/>".to_string(), red(0), red(50_000), red(100_000), hollow];
+        let looks = ["<a:noFill/>".to_string(), red(0), red(50_000), red(100_000), format!("<a:ln><a:noFill/></a:ln>{}", red(0))];
         let mut shapes: String = looks.iter().enumerate().map(|(i, l)| boxed(20 + 180 * i as u32, 420, "", l)).collect();
         for (i, body) in ["", r#" rot="5400000""#, r#" rot="5400000" vert="vert""#].iter().enumerate() {
             shapes += &boxed(20 + 180 * i as u32, 20, body, &red(100_000));
@@ -189,12 +188,37 @@ mod tests {
             (list.iter().map(|p| p.0).max().unwrap_or(0), long(|p| p.1), long(|p| p.2))
         };
         let seen: Vec<u8> = (0..5).map(|i| ink(20 + 180 * i, 420).0).collect();
-        assert_eq!(seen[..2], [0, 0], "text without a fill, or with a clear one, does not show");
+        assert_eq!([seen[0], seen[1], seen[4]], [0; 3], "text without a fill, or with a clear one, does not show");
         assert!((120..150).contains(&seen[2]), "half of the red over the dark background: {}", seen[2]);
-        assert!(seen[3] > 240 && seen[4] > 240, "opaque text, and letters that are only an outline: {seen:?}");
+        assert!(seen[3] > 240, "opaque text: {seen:?}");
         let (flat, side, over) = (ink(20, 20), ink(200, 20), ink(380, 20));
         assert!(flat.1 > 2 * flat.2, "text along its box: {flat:?}");
         assert!(side.2 > 2 * side.1 && side.2.abs_diff(flat.1) < 3, "turned by a quarter: {side:?}");
         assert!(over.1 > 2 * over.2, "turned once more by its direction: {over:?}");
+    }
+
+    #[test]
+    fn clear_letters_show_by_their_outline() {
+        let clear = r#"<a:solidFill><a:srgbClr val="FF0000"><a:alpha val="0"/></a:srgbClr></a:solidFill>"#;
+        let edge = r#"<a:ln w="25400"><a:solidFill><a:srgbClr val="0000FF"/></a:solidFill></a:ln>"#;
+        let red = r#"<a:solidFill><a:srgbClr val="FF0000"/></a:solidFill>"#;
+        // What the paragraph says, what the run says, and what shows.
+        let cases = [
+            ("", format!("{edge}<a:noFill/>"), Some([0, 0, 255])),
+            ("", format!("{edge}{clear}"), Some([0, 0, 255])),
+            (edge, clear.to_string(), Some([0, 0, 255])),
+            (clear, edge.to_string(), Some([0, 0, 255])),
+            (edge, format!("<a:ln><a:noFill/></a:ln>{clear}"), None),
+            ("", clear.to_string(), None),
+            ("", format!("{edge}{red}"), Some([255, 0, 0])),
+        ];
+        let runs: String = cases.iter().map(|(p, r, _)| format!("<a:p><a:pPr><a:defRPr>{p}</a:defRPr></a:pPr><a:r><a:rPr>{r}</a:rPr><a:t>x</a:t></a:r></a:p>")).collect();
+        let (_, sheets) = super::read::read(altered(&[("slides/slide1.xml", "<a:p><a:r><a:t>What we saw, and what we ate</a:t></a:r></a:p>", &runs)], &[])).unwrap();
+        let text = sheets[0].parts.iter().filter_map(|p| p.text.as_ref()).last().unwrap();
+        for (item, (p, r, want)) in text.items.iter().zip(&cases) {
+            let Item::Para(para) = item else { panic!() };
+            let f = &para.runs[0].fmt;
+            assert_eq!(f.color.filter(|_| f.opacity > 0.0), *want, "{p} then {r}");
+        }
     }
 }

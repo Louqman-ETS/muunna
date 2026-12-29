@@ -1,8 +1,8 @@
 //! The text of a shape, with the styles it takes from the layout, the master and the presentation.
 
-use super::theme::{Ink, Palette, emu, number, on, share};
+use super::theme::{Filling, Ink, Palette, emu, number, on, share};
 use crate::doc::xml::{attr, child, elements};
-use crate::word::model::{After, Align, Item, Kind, Label, Line, Para, ParaFmt, Rgb, Run, RunFmt, Tab, TabKind, Under};
+use crate::word::model::{After, Align, Item, Kind, Label, Line, Paint, Para, ParaFmt, Rgb, Run, RunFmt, Tab, TabKind, Under};
 use crate::word::number;
 use crate::word::read::symbols;
 use roxmltree::Node;
@@ -214,21 +214,20 @@ impl Setting<'_, '_> {
         if let Some(k) = number(attr(n, "kern")) {
             f.kern = (k > 0.0).then_some(k / 100.0);
         }
-        match self.palette.filling(n, None) {
-            Some(super::theme::Filling::Paint(p)) => {
-                use crate::word::model::Paint;
-                let (c, a) = match p {
-                    Paint::Flat(c, a) => (c, a),
-                    Paint::Blend(_, s) | Paint::Round(_, s) => (s[s.len() / 2].1, s[s.len() / 2].2),
-                };
-                (f.color, f.opacity) = (Some(c), a);
-            }
-            // Letters that are only an outline take its colour, for they show.
-            Some(super::theme::Filling::Nothing) => match child(n, "ln").and_then(|l| self.palette.filling(l, None)) {
-                Some(super::theme::Filling::Paint(crate::word::model::Paint::Flat(c, a))) => (f.color, f.opacity) = (Some(c), a),
-                _ => f.opacity = 0.0,
-            },
-            Some(_) | None => {}
+        // Nothing, a colour, or no word of it.
+        let ink = |n: Node| match self.palette.filling(n, None)? {
+            Filling::Nothing => Some(None),
+            Filling::Paint(Paint::Flat(c, a)) => Some(Some((c, a))),
+            Filling::Paint(Paint::Blend(_, s) | Paint::Round(_, s)) => Some(Some((s[s.len() / 2].1, s.iter().map(|s| s.2).sum::<f32>() / s.len() as f32))),
+            Filling::Picture(_) => None,
+        };
+        match ink(n) {
+            Some(Some((c, a))) => (f.color, f.opacity) = (Some(c), a),
+            Some(None) => f.opacity = 0.0,
+            None => {}
+        }
+        if let Some(e) = child(n, "ln").and_then(ink) {
+            f.edge = e;
         }
         if let Some((c, _)) = child(n, "highlight").and_then(|h| self.palette.inside(h)) {
             f.back = Some(c);
@@ -255,6 +254,10 @@ impl Setting<'_, '_> {
         f.cs_size = f.size;
         f.cs_bold = f.bold;
         f.cs_italic = f.italic;
+        // Clear letters show by their outline: they take its colour.
+        if let Some((c, a)) = f.edge.filter(|e| f.opacity < 0.1 && e.1 > f.opacity) {
+            (f.color, f.opacity) = (Some(c), a);
+        }
         if self.color.is_some() {
             f.color = self.color;
         }
