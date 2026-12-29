@@ -10,6 +10,10 @@ Pick the template that fits: *Bug report*, *Idea*, or *New format* for a convers
 
 ## Pull requests
 
+Start from an issue: open one, or pick one and say so in a comment. **good first issue** is a gentle start and
+**help wanted** has nobody on it yet. Then make a branch for it with its number in the name, such as `12-odt-tables`.
+The tests run on Windows, macOS and Linux once the maintainer allows them.
+
 Keep each change focused. Use a Conventional Commits title in English, `type(scope): description`.
 Use a lowercase component name and a short imperative description.
 
@@ -26,3 +30,5 @@ Use `Fixes #123` when the change resolves the issue or `Related #123` for partia
 - New libraries must have a permissive licence (MIT, Apache 2.0, BSD, ISC, Zlib). After adding one, run
   `python3 packaging/notices.py`.
 - A conversion never touches the original and never replaces an existing file.
+
+By taking part you agree to the [code of conduct](CODE_OF_CONDUCT.md). For a security problem, see [SECURITY.md](SECURITY.md).
