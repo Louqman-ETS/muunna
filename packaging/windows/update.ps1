@@ -3,6 +3,8 @@
 $ErrorActionPreference = 'Stop'
 Set-Location "$PSScriptRoot\..\.."
 . "$PSScriptRoot\tools.ps1"
+# Out of the way: on a button of the title bar it opens a tooltip, which would be closed instead of the window.
+[System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point 0, 0
 $setup = (Get-ChildItem dist\Muunna-*-windows.exe)[0].FullName
 $new = (Get-FileHash dist\Muunna\Muunna.exe).Hash
 $home1 = "$env:LOCALAPPDATA\Programs\Muunna"
