@@ -13,6 +13,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: build-${{ github.ref }}-${{ inputs.windows }}-${{ inputs.macos }}
@@ -27,24 +28,16 @@ env:
   LANGUAGE: fr-CA
 
 jobs:
-  closing:
+  pointer:
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with: { persist-credentials: false, fetch-depth: 0 }
-      - run: rustup toolchain install stable --profile minimal && rustup default stable
-        shell: bash
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with: { save-if: false }
+        with: { persist-credentials: false }
       - run: |
-          $env:MUUNNA_API = 'http://127.0.0.1:8127'; $env:MUUNNA_AS = '0.0.1'
-          ./packaging/windows/build.ps1
-          Copy-Item target/release/muunna-app.exe dist/after.exe
-          git checkout 7586b14 -- crates/muunna-app
-          cargo build --release --locked -p muunna-app --bin muunna-app
-          Copy-Item target/release/muunna-app.exe dist/before.exe
-          Get-FileHash dist/after.exe, dist/before.exe
+          gh run download 52572954878 -n Muunna-Windows -D before
+          gh run download 52589778356 -n Muunna-Windows -D after
         shell: pwsh
-      - run: ./packaging/windows/closing.ps1
+        env: { GH_TOKEN: "${{ github.token }}" }
+      - run: ./packaging/windows/pointer.ps1
         shell: powershell
