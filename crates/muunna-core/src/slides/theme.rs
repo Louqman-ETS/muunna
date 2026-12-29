@@ -3,7 +3,7 @@
 use super::tint::Tint;
 use crate::doc::parse_color;
 use crate::doc::xml::{attr, child, elements};
-use crate::word::model::{Border, BorderKind, Paint, Rgb};
+use crate::word::model::{Paint, Rgb};
 use roxmltree::Node;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -44,7 +44,7 @@ pub struct Theme<'a> {
     minor: Family,
     fills: Vec<Node<'a, 'a>>,
     backs: Vec<Node<'a, 'a>>,
-    lines: Vec<Node<'a, 'a>>,
+    pub lines: Vec<Node<'a, 'a>>,
     /// The file that names the pictures of the theme.
     pub part: String,
 }
@@ -379,31 +379,6 @@ impl<'t> Palette<'t> {
             p.from = Source::Theme(id.clone());
         }
         Some(found)
-    }
-
-    /// The outline stated by `ln`, over the one of the style.
-    pub fn border(&self, ln: Option<Node>, style: Option<Node>) -> Option<Border> {
-        let idx = style.and_then(|s| attr(s, "idx")).and_then(|i| i.parse::<usize>().ok()).unwrap_or(0);
-        let base = idx.checked_sub(1).and_then(|i| self.theme?.lines.get(i).copied());
-        let with = Palette { given: style.and_then(|s| self.inside(s)), ..self.clone() };
-        let color = |n: Node, p: &Palette| match p.filling(n, None)? {
-            Filling::Paint(Paint::Flat(c, a)) => Some(Some((c, a))),
-            Filling::Paint(Paint::Blend(_, s) | Paint::Round(_, s)) => Some(s.first().map(|s| (s.1, s.2))),
-            _ => Some(None),
-        };
-        let (rgb, alpha) = ln.and_then(|l| color(l, self)).or_else(|| base.and_then(|b| color(b, &with))).flatten()?;
-        let width = ln.and_then(|l| emu(attr(l, "w"))).or_else(|| base.and_then(|b| emu(attr(b, "w")))).unwrap_or(0.75);
-        let dash = ln.and_then(|l| child(l, "prstDash")).and_then(|d| attr(d, "val")).unwrap_or("solid");
-        (alpha > 0.05).then_some(Border {
-            width: width.clamp(0.1, 100.0),
-            space: 0.0,
-            color: rgb,
-            kind: match dash {
-                "solid" => BorderKind::Single,
-                "dot" | "sysDot" => BorderKind::Dotted,
-                _ => BorderKind::Dashed,
-            },
-        })
     }
 }
 

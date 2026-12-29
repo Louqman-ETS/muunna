@@ -1,13 +1,15 @@
 //! PowerPoint to PDF, slide for slide.
 //!
-//! Each visible slide becomes a page of its size, with its background, its text boxes and its pictures
-//! where they stand, dressed by the layout, the master and the theme. The lines of text and the
+//! Each visible slide becomes a page of its size, with its background, its text boxes, its shapes and its
+//! pictures where they stand, dressed by the layout, the master and the theme. The lines of text and the
 //! drawing are those of Word to PDF.
 //!
-//! Not there yet: lines, arrows and the outline of shapes, the look of tables, charts and diagrams.
+//! Not there yet: the look of tables, charts, diagrams and effects.
 
+mod lines;
 mod place;
 mod read;
+mod shapes;
 mod text;
 mod theme;
 mod tint;
@@ -81,7 +83,7 @@ mod tests {
         let pdf = super::to_pdf(DECK.to_vec()).unwrap();
         let text = crate::doc::plain_blocks(&crate::pdf::read(pdf.clone(), &|| false).unwrap().blocks);
         let pages = draw(pdf);
-        assert_eq!(pages.len(), 5, "a hidden slide makes no page");
+        assert_eq!(pages.len(), 6, "a hidden slide makes no page");
         assert!(text.contains("A week by the lake") && !text.contains("Not for the guests"));
         assert!(pages.iter().all(|p| p.dimensions() == (960, 540)), "pages have the size of the slides");
         let near = |page: usize, x: u32, y: u32, want: [u8; 3], what: &str| {
@@ -98,6 +100,9 @@ mod tests {
         near(3, 345, 205, yellow, "a round picture");
         near(3, 275, 135, light, "cut in its corners");
         near(4, 200, 160, green, "the fill of a shape");
+        near(5, 250, 165, dark, "an arrow between two shapes");
+        near(5, 365, 175, [209, 73, 91], "a round shape");
+        near(5, 303, 130, light, "cut in its corners");
         assert!(pages[2].get_pixel(500, 5).0[0] < 200 && pages[2].get_pixel(500, 535).0[0] > 240, "a gradient from top to bottom");
         let white = pages[0].enumerate_pixels().filter(|(_, y, p)| (190..330).contains(y) && p.0 == [255; 3]).count();
         assert!(white > 1000, "a white title, large, over its line: {white}");
@@ -111,9 +116,9 @@ mod tests {
         for gone in ["theme/theme1.xml", "slideMasters/slideMaster1.xml", "slideLayouts/slideLayout2.xml", "media/image1.png", "slides/_rels/slide2.xml.rels"] {
             assert!(parts.iter().any(|p| p.0.ends_with(gone)), "{gone}");
             let n = work(with(&|n, d| (!n.ends_with(gone)).then(|| d.to_vec()))).unwrap();
-            assert_eq!(n, 5, "without {gone}");
+            assert_eq!(n, 6, "without {gone}");
             let cut = work(with(&|n, d| Some(if n.ends_with(gone) { d[..d.len() / 2].to_vec() } else { d.to_vec() }))).unwrap();
-            assert_eq!(cut, 5, "half of {gone}");
+            assert_eq!(cut, 6, "half of {gone}");
         }
         for (from, to) in [("<a:off x=\"", "<a:off x=\"NaN"), ("sz=\"", "sz=\"-99999999999"), ("cx=\"", "cx=\"9999999999999"), ("idx=\"", "idx=\"77777777777777777777"), ("val=\"", "val=\"é")] {
             let odd = with(&|n, d| Some(if n.ends_with(".xml") { String::from_utf8_lossy(d).replace(from, to).into_bytes() } else { d.to_vec() }));
@@ -155,13 +160,9 @@ mod tests {
                 changes.push(("slideLayouts/slideLayout1.xml", from, to));
                 changes.extend(collide.then_some(same_name));
                 let (doc, sheets) = super::read::read(altered(&changes, &[5, 7])).unwrap();
-                let widths: Vec<u32> = sheets[0].parts.iter().filter_map(|p| if let What::Picture { id, .. } = p.what { Some(doc.images[id].width) } else { None }).collect();
+                let width = |w: &What| if let What::Picture { id, .. } = w { Some(doc.images[*id].width) } else { None };
+                let widths: Vec<u32> = sheets[0].parts.iter().filter_map(|p| if let What::Through { back, .. } = &p.what { width(back) } else { width(&p.what) }).collect();
                 assert_eq!(widths, vec![7; seen], "the slide has a picture of the same name: {collide}");
-                if let Some(What::Picture { fill, .. }) = sheets[0].parts.last().map(|p| &p.what) {
-                    // One point of the slide, in its first corner.
-                    let [t, r, b, l] = fill.crop;
-                    assert!(t.abs() < 1e-4 && l.abs() < 1e-4 && (r - 959.0 / 960.0).abs() < 1e-4 && (b - 539.0 / 540.0).abs() < 1e-4, "{:?}", fill.crop);
-                }
             }
         }
     }
@@ -219,6 +220,55 @@ mod tests {
             let Item::Para(para) = item else { panic!() };
             let f = &para.runs[0].fmt;
             assert_eq!(f.color.filter(|_| f.opacity > 0.0), *want, "{p} then {r}");
+        }
+    }
+
+    #[test]
+    fn lines_have_their_dashes_and_their_heads() {
+        let line = |y: u32, flip: &str, inner: &str| {
+            let y = y * 12700;
+            format!(
+                r#"<p:cxnSp><p:nvCxnSpPr><p:cNvPr id="9" name=""/><p:cNvCxnSpPr/><p:nvPr/></p:nvCxnSpPr><p:spPr><a:xfrm{flip}><a:off x="1270000" y="{y}"/><a:ext cx="2540000" cy="0"/></a:xfrm><a:prstGeom prst="line"/><a:ln w="50800"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill>{inner}</a:ln></p:spPr></p:cxnSp>"#
+            )
+        };
+        let head = r#"<a:tailEnd type="triangle"/>"#;
+        let boxed = r#"<p:sp><p:nvSpPr><p:cNvPr id="9" name=""/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="6350000" y="254000"/><a:ext cx="1270000" cy="1270000"/></a:xfrm><a:prstGeom prst="rect"/><a:ln w="50800"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></a:ln></p:spPr></p:sp>"#;
+        let shapes = [line(30, "", ""), line(60, "", r#"<a:prstDash val="dash"/>"#), line(90, "", head), line(120, r#" flipH="1""#, head), boxed.to_string()].concat();
+        let page = draw(super::to_pdf(altered(&[("slides/slide1.xml", "</p:spTree>", &format!("{shapes}</p:spTree>"))], &[])).unwrap()).swap_remove(0);
+        let red = |x: u32, y: u32| page.get_pixel(x, y).0[0] > 200;
+        let row = |y: u32| (100..300).filter(|x| red(*x, y)).count();
+        let high = |x: u32, y: u32| (y - 12..y + 12).filter(|y| red(x, *y)).count();
+        assert!(row(30) >= 199 && !red(98, 30) && !red(301, 30), "a whole line");
+        // Dashes of four widths and gaps of three.
+        assert!((105..125).contains(&row(60)) && red(110, 60) && !red(122, 60), "dashes: {}", row(60));
+        assert!((7..13).contains(&high(290, 90)) && high(120, 90) <= 5 && !red(301, 90), "a head at the end: {} and {}", high(290, 90), high(120, 90));
+        assert!(high(110, 120) > 6 && high(280, 120) <= 5, "at the other end of a mirrored line");
+        assert!(red(500, 60) && red(550, 20) && !red(550, 70), "an outline without a fill");
+    }
+
+    #[test]
+    fn the_background_stays_behind_a_turned_shape() {
+        let across = r#"<p:bgPr><a:gradFill><a:gsLst><a:gs pos="0"><a:srgbClr val="00FF00"/></a:gs><a:gs pos="100000"><a:srgbClr val="FF0000"/></a:gs></a:gsLst><a:lin ang="0"/></a:gradFill><a:effectLst/></p:bgPr>"#;
+        let plain = r#"<p:bgPr><a:solidFill><a:schemeClr val="tx2"/></a:solidFill><a:effectLst/></p:bgPr>"#;
+        let shape = |x: u32, y: u32, size: u32, more: &str, turn: u32, fill: &str| {
+            let (x, y, size, turn) = (x * 12700, y * 12700, size * 12700, turn * 60000);
+            format!(r#"<p:sp{more}><p:nvSpPr><p:cNvPr id="9" name=""/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm rot="{turn}"><a:off x="{x}" y="{y}"/><a:ext cx="{size}" cy="{size}"/></a:xfrm><a:prstGeom prst="rect"/>{fill}</p:spPr></p:sp>"#)
+        };
+        let white = r#"<a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill>"#;
+        let mut shapes = String::new();
+        for (i, turn) in [0, 90, 180, 45].into_iter().enumerate() {
+            let x = 30 + 220 * i as u32;
+            shapes += &shape(x, 10, 160, "", 0, white);
+            shapes += &shape(x + 40, 50, 80, r#" useBgFill="1""#, turn, "");
+        }
+        let page = draw(super::to_pdf(altered(&[("slideLayouts/slideLayout1.xml", plain, across), ("slides/slide1.xml", "</p:spTree>", &format!("{shapes}</p:spTree>"))], &[])).unwrap()).swap_remove(0);
+        for i in 0..4 {
+            let x = 30 + 220 * i;
+            assert_eq!(page.get_pixel(x + 10, 20).0, [255; 3]);
+            for (dx, dy) in [(80, 90), (65, 90), (95, 90), (80, 70), (80, 110)] {
+                let (got, want) = (page.get_pixel(x + dx, dy).0, page.get_pixel(x + dx, 5).0);
+                assert!((0..3).all(|c| got[c].abs_diff(want[c]) < 6), "shape {i}: {got:?} in place of {want:?}");
+            }
         }
     }
 }

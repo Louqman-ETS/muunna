@@ -15,7 +15,7 @@ use krilla::metadata::Metadata;
 use krilla::num::NormalizedF32;
 use krilla::outline::{Outline, OutlineNode};
 use krilla::page::PageSettings;
-use krilla::paint::{Fill, FillRule, LineCap, LinearGradient, RadialGradient, SpreadMethod, Stop, Stroke, StrokeDash};
+use krilla::paint::{Fill, FillRule, LineCap, LineJoin, LinearGradient, RadialGradient, SpreadMethod, Stop, Stroke, StrokeDash};
 use krilla::surface::Surface;
 use krilla::text::{Font, GlyphId, KrillaGlyph, Tag};
 use std::sync::Arc;
@@ -300,6 +300,30 @@ impl Pen<'_> {
                         s.draw_path(&p);
                     }
                 }
+            }
+            Op::Trace { outline, x, y, w, h, pen } => {
+                let (x, y) = (x + dx, y + dy);
+                let Some(p) = path(outline.as_ref(), x, y) else { return };
+                let Some(f) = paint(&pen.paint, x, y, *w, *h) else { return };
+                s.set_fill(None);
+                s.set_stroke(Some(Stroke {
+                    paint: f.paint,
+                    opacity: f.opacity,
+                    width: pen.width,
+                    miter_limit: 8.0,
+                    line_cap: match pen.cap {
+                        Cap::Flat => LineCap::Butt,
+                        Cap::Round => LineCap::Round,
+                        Cap::Square => LineCap::Square,
+                    },
+                    line_join: match pen.join {
+                        Join::Round => LineJoin::Round,
+                        Join::Bevel => LineJoin::Bevel,
+                        Join::Miter => LineJoin::Miter,
+                    },
+                    dash: (!pen.dash.is_empty()).then(|| StrokeDash { array: pen.dash.clone(), offset: 0.0 }),
+                }));
+                s.draw_path(&p);
             }
             Op::Image { id, x, y, w, h, crop } => {
                 let Some(img) = self.image(*id) else { return };

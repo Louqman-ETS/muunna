@@ -2,14 +2,15 @@
 //!
 //! A slide takes from its layout, the layout from its master, and the master from the theme.
 
+use super::lines::{self, Stated};
 use super::place::{Cell, Part, Sheet, Text, What};
+use super::shapes::{self, Piece};
 use super::text::Setting;
 use super::tint;
 use super::theme::{Fill, Filling, Palette, Source, Theme, emu, number, on, share};
 use crate::doc::Picture;
 use crate::doc::xml::{self, Package, attr, child, elements};
-use crate::word::geometry;
-use crate::word::model::{Doc, Outline, VAlign};
+use crate::word::model::{Doc, VAlign};
 use crate::{Result, invalid};
 use roxmltree::Node;
 use std::collections::HashMap;
@@ -299,7 +300,7 @@ impl Reader<'_> {
             if let Some(f) = found {
                 back = self.settle(f, l.links, theme);
                 let whole = Frame { cx: self.w / 2.0, cy: self.h / 2.0, w: self.w, h: self.h, turn: 0.0, mirror: (false, false) };
-                if let Some(w) = self.filled(&back, geometry::preset("rect", None, self.w, self.h), whole.mirror) {
+                if let Some(w) = self.filled(&back, shapes::read(None, None, self.w, self.h), whole.mirror) {
                     parts.push(whole.part(w, None));
                 }
                 break;
@@ -351,7 +352,7 @@ impl Reader<'_> {
                     self.tree(n, s, groups, own, out);
                     groups.pop();
                 }
-                "sp" => out.extend(self.shape(n, s, groups)),
+                "sp" | "cxnSp" => out.extend(self.shape(n, s, groups)),
                 "pic" => out.extend(self.pic(n, s, groups)),
                 "graphicFrame" => out.extend(self.frame(n, s, groups)),
                 _ => {}
@@ -359,33 +360,11 @@ impl Reader<'_> {
         }
     }
 
-    /// The background as it shows through a shape: a picture stays at its place on the slide.
-    fn behind(&self, back: &Filling, f: &Frame) -> Filling {
-        let mut back = back.clone();
-        if let Filling::Picture(p) = &mut back {
-            let (x, y) = (f.cx - f.w / 2.0, f.cy - f.h / 2.0);
-            if let Some(t) = &mut p.tile {
-                (t[2], t[3]) = (t[2] - x, t[3] - y);
-            } else {
-                // The hidden parts of the picture, before and after what the shape covers.
-                let along = |start: f32, end: f32, slide: f32, at: f32, len: f32| {
-                    let whole = slide / (1.0 - start - end).max(0.01);
-                    let first = start + at / whole;
-                    (first, 1.0 - first - len / whole)
-                };
-                let [t, r, b, l] = p.crop;
-                let ((l, r), (t, b)) = (along(l, r, self.w, x, f.w), along(t, b, self.h, y, f.h));
-                p.crop = [t, r, b, l];
-            }
-        }
-        back
-    }
-
     /// What a filling draws inside an outline.
-    fn filled(&mut self, f: &Filling, outline: Outline, mirror: (bool, bool)) -> Option<What> {
+    fn filled(&mut self, f: &Filling, form: Vec<Piece>, mirror: (bool, bool)) -> Option<What> {
         match f {
             Filling::Nothing => None,
-            Filling::Paint(p) => Some(What::Shape { outline: Rc::new(outline), fill: Some(Rc::new(p.clone())), line: None }),
+            Filling::Paint(p) => Some(What::Shape { form, fill: Some(p.clone()), line: None }),
             Filling::Picture(p) => {
                 let id = self.image(p)?;
                 let mut p = p.clone();
@@ -393,7 +372,7 @@ impl Reader<'_> {
                     let k = 96.0 / self.dots[id];
                     (t[0], t[1]) = (t[0] * k, t[1] * k);
                 }
-                Some(What::Picture { id, fill: p, outline: Rc::new(outline), mirror, line: None })
+                Some(What::Picture { id, fill: p, form, mirror, line: None })
             }
         }
     }
@@ -415,33 +394,29 @@ impl Reader<'_> {
         let frame = groups.iter().rev().fold(frame.unwrap_or(lost), |f, g| f.out_of(g));
         let geo = find(&["spPr", "prstGeom"]);
         let name = geo.and_then(|g| attr(g, "prst")).unwrap_or("rect");
-        let mut outline = find(&["spPr", "custGeom"]).and_then(|g| geometry::custom(g, frame.w, frame.h)).unwrap_or_else(|| geometry::preset(name, geo, frame.w, frame.h));
-        if frame.mirror.0 {
-            outline.mirror(frame.w);
-        }
-        if frame.mirror.1 {
-            outline.flip(frame.h);
-        }
+        let form = shapes::read(find(&["spPr", "custGeom"]).and_then(|g| g.parent_element()), geo, frame.w, frame.h);
+        let form = mirrored(form, &frame);
         let group = groups.iter().rev().find_map(|g| g.fill.as_ref());
         // The shape comes first with its style, then what it stands for.
         let own = |c: &Layer| {
             let f = child(c.root, "spPr").and_then(|p| s.palette.filling(p, group)).or_else(|| child(child(c.root, "style")?, "fillRef").and_then(|f| s.palette.styled(f)))?;
             Some(self.settle(f, c.links, s.palette.theme))
         };
-        let through = on(attr(n, "useBgFill"));
-        let fill = if through { Some(self.behind(s.back, &frame)) } else { chain.iter().find_map(own) };
-        let open = outline.open;
-        let mirror = if through { (false, false) } else { frame.mirror };
-        let mut what = fill.filter(|_| !open).and_then(|f| self.filled(&f, outline.clone(), mirror)).unwrap_or(What::Nothing);
-        // Only text boxes have their outline so far.
-        if ph.is_some() || path(n, &["nvSpPr", "cNvSpPr"]).is_some_and(|c| on(attr(c, "txBox"))) {
-            let from = chain.iter().map(|c| (path(c.root, &["spPr", "ln"]), path(c.root, &["style", "lnRef"]))).find(|l| l.0.is_some() || l.1.is_some());
-            let edge = from.and_then(|(ln, style)| s.palette.border(ln, style));
-            match &mut what {
-                What::Shape { line, .. } | What::Picture { line, .. } => *line = edge,
-                w if edge.is_some() => *w = What::Shape { outline: Rc::new(outline), fill: None, line: edge },
-                _ => {}
-            }
+        let filled = form.iter().any(|p| p.fill.is_some());
+        let stated: Vec<Stated> = chain.iter().map(|c| (path(c.root, &["spPr", "ln"]), path(c.root, &["style", "lnRef"]))).collect();
+        let edge = lines::line(&s.palette, &stated);
+        let mut what = if !filled {
+            What::Nothing
+        } else if on(attr(n, "useBgFill")) {
+            let back = self.filled(s.back, shapes::read(None, None, self.w, self.h), (false, false));
+            back.map_or(What::Nothing, |b| What::Through { back: Box::new(b), form: form.clone(), line: None })
+        } else {
+            chain.iter().find_map(own).and_then(|f| self.filled(&f, form.clone(), frame.mirror)).unwrap_or(What::Nothing)
+        };
+        match &mut what {
+            What::Shape { line, .. } | What::Picture { line, .. } | What::Through { line, .. } => *line = edge,
+            w if edge.is_some() => *w = What::Shape { form, fill: None, line: edge },
+            _ => {}
         }
         let text = child(n, "txBody").and_then(|b| self.text(b, &chain, ph.map(|p| kind(p)), s, path(n, &["style", "fontRef"]), inside(name, geo, frame.w, frame.h), frame.mirror.1));
         (text.is_some() || !matches!(what, What::Nothing)).then(|| frame.part(what, text))
@@ -521,18 +496,9 @@ impl Reader<'_> {
         let Filling::Picture(fill) = self.settle(Filling::Picture(fill), s.layer.links, None) else { return None };
         let id = self.image(&fill)?;
         let geo = pr.and_then(|p| child(p, "prstGeom"));
-        let mut outline = pr
-            .and_then(|p| child(p, "custGeom"))
-            .and_then(|g| geometry::custom(g, frame.w, frame.h))
-            .unwrap_or_else(|| geometry::preset(geo.and_then(|g| attr(g, "prst")).unwrap_or("rect"), geo, frame.w, frame.h));
-        if frame.mirror.0 {
-            outline.mirror(frame.w);
-        }
-        if frame.mirror.1 {
-            outline.flip(frame.h);
-        }
-        let line = s.palette.border(pr.and_then(|p| child(p, "ln")), child(n, "style").and_then(|s| child(s, "lnRef")));
-        Some(frame.part(What::Picture { id, fill, outline: Rc::new(outline), mirror: frame.mirror, line }, None))
+        let form = mirrored(shapes::read(pr, geo, frame.w, frame.h), &frame);
+        let line = lines::line(&s.palette, &[(pr.and_then(|p| child(p, "ln")), path(n, &["style", "lnRef"]))]);
+        Some(frame.part(What::Picture { id, fill, form, mirror: frame.mirror, line }, None))
     }
 
     /// A table, or the picture kept for an object of another program.
@@ -545,8 +511,8 @@ impl Reader<'_> {
             if let Some(x) = x {
                 let f = groups.iter().rev().fold(x, |f, g| f.out_of(g));
                 (p.x, p.y, p.w, p.h) = (f.cx - f.w / 2.0, f.cy - f.h / 2.0, f.w, f.h);
-                if let What::Picture { outline, .. } = &mut p.what {
-                    *outline = Rc::new(geometry::preset("rect", None, f.w, f.h));
+                if let What::Picture { form, .. } = &mut p.what {
+                    *form = shapes::read(None, None, f.w, f.h);
                 }
             }
             return Some(p);
@@ -588,6 +554,17 @@ impl Reader<'_> {
     }
 }
 
+/// The pieces of a shape as its mirrors show them.
+fn mirrored(mut form: Vec<Piece>, f: &Frame) -> Vec<Piece> {
+    let (w, h, (x, y)) = (f.w, f.h, f.mirror);
+    if x || y {
+        for p in &mut form {
+            Rc::make_mut(&mut p.outline).each(|a, b| (if x { w - a } else { a }, if y { h - b } else { b }));
+        }
+    }
+    form
+}
+
 /// Room lost on each side by the text of a shape that is not a rectangle: top, right, bottom, left.
 fn inside(name: &str, geo: Option<Node>, w: f32, h: f32) -> [f32; 4] {
     let adj = |k: &str, d: f32| {
@@ -599,13 +576,21 @@ fn inside(name: &str, geo: Option<Node>, w: f32, h: f32) -> [f32; 4] {
     // From a corner of a circle to the square inside it.
     let corner = 0.29289;
     match name {
-        "ellipse" | "flowChartConnector" | "wedgeEllipseCallout" | "cloud" | "cloudCallout" => [h * corner / 2.0, w * corner / 2.0, h * corner / 2.0, w * corner / 2.0],
+        "ellipse" | "flowChartConnector" | "wedgeEllipseCallout" => [h * corner / 2.0, w * corner / 2.0, h * corner / 2.0, w * corner / 2.0],
+        "cloud" | "cloudCallout" => [h * 0.151, w * 0.209, h * 0.1974, w * 0.1378],
         "roundRect" | "wedgeRoundRectCallout" | "flowChartAlternateProcess" => [s * adj("adj", 0.16667).min(0.5) * corner; 4],
         "round2SameRect" => [s * adj("adj1", 0.16667).min(0.5) * corner; 4],
         "diamond" | "flowChartDecision" => [h / 4.0, w / 4.0, h / 4.0, w / 4.0],
         "triangle" => [h / 2.0, w * (1.0 - adj("adj", 0.5)) / 2.0, 0.0, w * adj("adj", 0.5) / 2.0],
-        "rightArrow" | "leftArrow" | "leftRightArrow" => [h * (1.0 - adj("adj1", 0.5)) / 2.0, 0.0, h * (1.0 - adj("adj1", 0.5)) / 2.0, 0.0],
-        "downArrow" | "upArrow" | "upDownArrow" => [0.0, w * (1.0 - adj("adj1", 0.5)) / 2.0, 0.0, w * (1.0 - adj("adj1", 0.5)) / 2.0],
+        "rightArrow" | "leftArrow" | "leftRightArrow" | "downArrow" | "upArrow" | "upDownArrow" => {
+            // The text goes into the head as far as the edges of the shaft do.
+            let flat = !matches!(name, "downArrow" | "upArrow" | "upDownArrow");
+            let (long, thick) = if flat { (w, h) } else { (h, w) };
+            let out = 1.0 - adj("adj1", 0.5);
+            let (side, tip) = (thick * out / 2.0, (s * adj("adj2", 0.5)).min(long) * out);
+            let at = |list: &[&str]| if list.contains(&name) { tip } else { 0.0 };
+            if flat { [side, at(&["rightArrow", "leftRightArrow"]), side, at(&["leftArrow", "leftRightArrow"])] } else { [at(&["upArrow", "upDownArrow"]), side, at(&["downArrow", "upDownArrow"]), side] }
+        }
         "homePlate" => [0.0, s * adj("adj", 0.5) / 2.0, 0.0, 0.0],
         "chevron" => [0.0, s * adj("adj", 0.5), 0.0, s * adj("adj", 0.5)].map(|v| v.min(w * 0.45)),
         "hexagon" => [h / 8.0, w / 8.0, h / 8.0, w / 8.0],
