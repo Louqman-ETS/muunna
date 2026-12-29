@@ -264,13 +264,16 @@ impl Component for Main {
                 .into(),
             None => page,
         };
-        Border::new()
-            .padding(Thickness::uniform(20.0))
+        let mut frame = Border::new().padding(Thickness::uniform(20.0));
+        if std::env::var_os("LAB_NODROP").is_none() {
+            frame = frame
             .drop_policy(DragDropPolicy::new().storage_items(DragDropAction::new(DragDropOperation::Copy).caption(text::convert())))
             .on_drop(context.callback(|d: DroppedData| match d {
                 DroppedData::StorageItems(i) => Msg::Add(i.into_iter().map(|i| PathBuf::from(i.path)).collect()),
                 _ => Msg::Add(Vec::new()),
-            }))
+            }));
+        }
+        frame
             .background(Color::transparent())
             .content(body)
             .into()
