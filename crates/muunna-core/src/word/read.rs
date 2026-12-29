@@ -1875,7 +1875,7 @@ fn target(code: &str) -> Option<Rc<str>> {
 }
 
 /// Characters of the symbol fonts, turned into ones that any font may hold.
-fn symbols(s: &str, f: &mut RunFmt) -> String {
+pub fn symbols(s: &str, f: &mut RunFmt) -> String {
     let font = f.font.to_string();
     let known = matches!(font.as_str(), "Symbol" | "Wingdings" | "Wingdings 2" | "Wingdings 3" | "Webdings");
     let map = |c: char| -> char {
@@ -1891,6 +1891,7 @@ fn symbols(s: &str, f: &mut RunFmt) -> String {
             ("Wingdings", 0x76) => '❖',
             ("Wingdings", 0xD8) => '➢',
             ("Wingdings", 0xE0 | 0xF0) => '→',
+            ("Wingdings", 0xE8) => '➔',
             ("Wingdings", 0xFC) => '✓',
             ("Wingdings", 0xFB) => '✗',
             ("Wingdings", 0xFE) => '☑',
@@ -1910,6 +1911,10 @@ fn symbols(s: &str, f: &mut RunFmt) -> String {
             ("Symbol", 0xA5) => '∞',
             ("Symbol", 0xD0) => '∠',
             ("Symbol", 0x2D) => '−',
+            ("Symbol", 0xAB) => '↔',
+            ("Symbol", 0xD6) => '√',
+            ("Symbol", 0xDB) => '⇔',
+            ("Symbol", 0xDE) => '⇒',
             ("Symbol", 0x40..=0x7A) => {
                 const GREEK: &str = "≅ΑΒΧΔΕΦΓΗΙϑΚΛΜΝΟΠΘΡΣΤΥςΩΞΨΖ[∴]⊥_‾αβχδεφγηιϕκλμνοπθρστυϖωξψζ";
                 GREEK.chars().nth(low as usize - 0x40).unwrap_or(c)

@@ -19,6 +19,8 @@ pub enum Op {
     Shape { outline: Rc<Outline>, x: f32, y: f32, w: f32, h: f32, fill: Option<Rc<Paint>>, line: Option<Border>, heads: (bool, bool) },
     /// The same around a point, turned by some degrees.
     Turn { ops: Rc<Vec<Op>>, x: f32, y: f32, angle: f32 },
+    /// The same around a point, seen through an outline placed from there, mirrored or faded.
+    Within { ops: Rc<Vec<Op>>, x: f32, y: f32, clip: Option<(Rc<Outline>, f32, f32)>, mirror: (bool, bool), opacity: f32 },
     Link { x: f32, y: f32, w: f32, h: f32, url: Rc<str> },
     Heading { y: f32, level: u8, text: String },
     /// A group of operations with its own place.
@@ -34,6 +36,7 @@ pub struct TextOp {
     /// Horizontal scale.
     pub scale: f32,
     pub color: Rgb,
+    pub opacity: f32,
     pub text: String,
     pub glyphs: Vec<Glyph>,
 }
@@ -216,19 +219,7 @@ pub struct Flow<'e, 'd> {
 const FAR: f32 = 1.0e7;
 
 pub fn run(doc: &Doc) -> Result<(Vec<Page>, Fonts)> {
-    let mut eng = Engine {
-        doc,
-        fonts: Fonts::default(),
-        prepared: HashMap::new(),
-        heights: HashMap::new(),
-        page: 1,
-        page_format: "decimal".into(),
-        count: 1,
-        uses_count: false,
-        notes: HashMap::new(),
-        endnotes: Vec::new(),
-        depth: 0,
-    };
+    let mut eng = Engine::new(doc);
     let mut pages = Flow::body(&mut eng);
     if eng.uses_count && pages.len() as u32 != eng.count {
         eng.count = pages.len() as u32;
@@ -257,7 +248,7 @@ pub fn moved(op: &Op, dx: f32, dy: f32) -> Op {
             t.x += dx;
             t.y += dy;
         }
-        Op::Rect { x, y, .. } | Op::Image { x, y, .. } | Op::Shape { x, y, .. } | Op::Turn { x, y, .. } | Op::Link { x, y, .. } | Op::Group(_, x, y) => {
+        Op::Rect { x, y, .. } | Op::Image { x, y, .. } | Op::Shape { x, y, .. } | Op::Turn { x, y, .. } | Op::Within { x, y, .. } | Op::Link { x, y, .. } | Op::Group(_, x, y) => {
             *x += dx;
             *y += dy;
         }
@@ -284,6 +275,22 @@ fn sticks(c: char) -> bool {
 }
 
 impl<'d> Engine<'d> {
+    pub fn new(doc: &'d Doc) -> Self {
+        Engine {
+            doc,
+            fonts: Fonts::default(),
+            prepared: HashMap::new(),
+            heights: HashMap::new(),
+            page: 1,
+            page_format: "decimal".into(),
+            count: 1,
+            uses_count: false,
+            notes: HashMap::new(),
+            endnotes: Vec::new(),
+            depth: 0,
+        }
+    }
+
     fn prepare(&mut self, p: &'d Para) -> Rc<Prepared<'d>> {
         if let Some(r) = self.prepared.get(&(p as *const Para)) {
             return r.clone();
@@ -673,6 +680,8 @@ impl<'d> Engine<'d> {
         let (mut up, mut down) = (0.0f32, 0.0f32);
         // Only the text counts in a multiple of the line, not the pictures.
         let mut text = (0.0f32, 0.0f32);
+        let slide = matches!(p.fmt.line, Line::Slide(_));
+        let even = |(up, down): (f32, f32), size: f32| if slide && up + down > 0.0 { (up * 1.2 * size / (up + down), down * 1.2 * size / (up + down)) } else { (up, down) };
         for (i, _, _) in &l.parts {
             let pc = &prep.pieces[*i];
             let (a, d) = match &pc.kind {
@@ -682,7 +691,8 @@ impl<'d> Engine<'d> {
                     let k = &self.fonts.faces[pc.face];
                     // Raised signs keep the room of the normal size.
                     let z = if pc.fmt.sup || pc.fmt.sub { pc.fmt.size } else { pc.size };
-                    (k.up * z + pc.fmt.raise, k.down * z - pc.fmt.raise)
+                    let (a, d) = even((k.up * z, k.down * z), z);
+                    (a + pc.fmt.raise, d - pc.fmt.raise)
                 }
             };
             up = up.max(a);
@@ -693,9 +703,10 @@ impl<'d> Engine<'d> {
         }
         // The mark only counts when it stands alone.
         if up + down <= 0.0 {
-            up = up.max(prep.mark.0);
-            down = down.max(prep.mark.1);
-            text = (text.0.max(prep.mark.0), text.1.max(prep.mark.1));
+            let mark = even(prep.mark, p.mark.size);
+            up = up.max(mark.0);
+            down = down.max(mark.1);
+            text = (text.0.max(mark.0), text.1.max(mark.1));
         }
         let h = up + down;
         let size = text.0 + text.1;
@@ -704,6 +715,7 @@ impl<'d> Engine<'d> {
             Line::Auto(m) => (up - size * (1.0 - m), h - size * (1.0 - m)),
             Line::AtLeast(v) => (up + (v - h).max(0.0), h.max(v)),
             Line::Exactly(v) => (v * 0.8, v),
+            Line::Slide(m) => (up + size * (m - 1.0), h + size * (m - 1.0)),
         }
     }
 
@@ -1650,13 +1662,13 @@ impl<'e, 'd> Flow<'e, 'd> {
                     let color = pc.fmt.color.unwrap_or_else(|| contrast(pc.fmt.back.or(f.shade)));
                     let y = base - pc.raise;
                     let fits = text.as_ref().is_some_and(|t| {
-                        t.face == pc.face && t.size == pc.size && t.scale == pc.fmt.scale && t.color == color && close(t.y, y) && close(pen, x) && pc.level % 2 == 0
+                        t.face == pc.face && t.size == pc.size && t.scale == pc.fmt.scale && t.color == color && t.opacity == pc.fmt.opacity && close(t.y, y) && close(pen, x) && pc.level % 2 == 0
                     });
                     if !fits {
                         if let Some(t) = text.take() {
                             over.push(Op::Text(t));
                         }
-                        text = Some(TextOp { x, y, face: pc.face, size: pc.size, scale: pc.fmt.scale, color, text: String::new(), glyphs: Vec::new() });
+                        text = Some(TextOp { x, y, face: pc.face, size: pc.size, scale: pc.fmt.scale, color, opacity: pc.fmt.opacity, text: String::new(), glyphs: Vec::new() });
                     }
                     let t = text.as_mut().unwrap();
                     let from = t.text.len() as u32;
@@ -1679,7 +1691,7 @@ impl<'e, 'd> Flow<'e, 'd> {
                             let from = ((x + step * 0.5) / step).ceil() * step;
                             let n = ((x + w - from) / step).floor().max(0.0) as usize;
                             if n > 0 {
-                                let mut t = TextOp { x: from, y: base, face: pc.face, size: pc.size, scale: 1.0, color: pc.fmt.color.unwrap_or([0; 3]), text: String::new(), glyphs: Vec::new() };
+                                let mut t = TextOp { x: from, y: base, face: pc.face, size: pc.size, scale: 1.0, color: pc.fmt.color.unwrap_or([0; 3]), opacity: pc.fmt.opacity, text: String::new(), glyphs: Vec::new() };
                                 for _ in 0..n {
                                     let from = t.text.len() as u32;
                                     t.text.push(c);
@@ -1737,7 +1749,7 @@ fn contrast(back: Option<Rgb>) -> Rgb {
 fn alike(a: &Piece, b: &Piece) -> bool {
     let (x, y) = (&a.fmt, &b.fmt);
     Rc::ptr_eq(x, y) && a.link == b.link
-        || x.under == y.under && x.strike == y.strike && x.double_strike == y.double_strike && x.back == y.back && x.border == y.border && x.color == y.color && x.size == y.size && a.link == b.link && a.raise == b.raise
+        || x.under == y.under && x.strike == y.strike && x.double_strike == y.double_strike && x.back == y.back && x.border == y.border && x.color == y.color && x.opacity == y.opacity && x.size == y.size && a.link == b.link && a.raise == b.raise
 }
 
 /// Underlines, strokes, highlights, frames and links of a piece of text.
@@ -1751,11 +1763,12 @@ fn decorate(eng: &Engine, p: &Piece, a: f32, b: f32, base: f32, top: f32, height
         let (y0, y1) = ((base - face.up * z).max(top), (base + face.down * z).min(top + height));
         back.push(Op::Rect { x: a, y: y0, w: b - a, h: y1 - y0, color: c });
     }
+    let mut marks = Vec::new();
     if let Some((kind, c)) = f.under {
         let w = face.under.1 * z;
         let y = base - face.under.0 * z;
         let color = c.unwrap_or(color);
-        let mut line = |y: f32, width: f32, kind| ops.push(Op::Line { a: (a, y), b: (b, y), width, color, kind });
+        let mut line = |y: f32, width: f32, kind| marks.push(Op::Line { a: (a, y), b: (b, y), width, color, kind });
         match kind {
             Under::Double => {
                 line(y, w * 0.8, BorderKind::Single);
@@ -1770,13 +1783,18 @@ fn decorate(eng: &Engine, p: &Piece, a: f32, b: f32, base: f32, top: f32, height
     if f.strike || f.double_strike {
         let w = face.strike.1 * z;
         let y = base - p.raise - face.strike.0 * p.size;
-        let mut line = |y: f32| ops.push(Op::Line { a: (a, y), b: (b, y), width: w, color, kind: BorderKind::Single });
+        let mut line = |y: f32| marks.push(Op::Line { a: (a, y), b: (b, y), width: w, color, kind: BorderKind::Single });
         if f.double_strike {
             line(y - w);
             line(y + w);
         } else {
             line(y);
         }
+    }
+    if f.opacity >= 1.0 {
+        ops.append(&mut marks);
+    } else if f.opacity > 0.0 && !marks.is_empty() {
+        ops.push(Op::Within { ops: Rc::new(marks), x: 0.0, y: 0.0, clip: None, mirror: (false, false), opacity: f.opacity });
     }
     if let Some(e) = f.border {
         let (y0, y1) = (base - face.up * z - e.space, base + face.down * z + e.space);

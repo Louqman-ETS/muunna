@@ -42,6 +42,9 @@ difference, and **Merge** makes one file of several.
 | doc, ppt, odp | PDF and documents, with [LibreOffice](https://www.libreoffice.org) installed |
 
 **Word to PDF** keeps the pages, fonts, tables, headers and pictures, without Word on the computer.
+**PowerPoint to PDF** makes one page of each visible slide, with its size, background, texts and pictures at their
+place. Not there yet: lines, arrows and outlines, the colours of tables, charts and SmartArt. With
+[LibreOffice](https://www.libreoffice.org) installed, Muunna uses it for these files.
 **PDF to Word** places every line where it was, in text that can be edited: paragraphs, lists, tables, columns,
 headers with page numbers, links. What Word cannot hold (drawings, turned text) becomes a picture at the same
 place. *Approximate* results keep the text, headings, lists, tables and pictures, not the exact layout.

@@ -75,6 +75,8 @@ impl Path {
     }
     /// An arc of an ellipse that starts where the pen is; angles in degrees.
     fn arc(&mut self, rx: f32, ry: f32, start: f32, sweep: f32) {
+        // More than two turns is a mistake in the file, and would take all the memory.
+        let sweep = sweep.clamp(-720.0, 720.0);
         let n = (sweep.abs() / 90.0).ceil().max(1.0);
         let step = (sweep / n).to_radians();
         let mut a = start.to_radians();

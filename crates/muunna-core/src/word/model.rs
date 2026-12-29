@@ -112,6 +112,8 @@ pub enum Line {
     Auto(f32),
     AtLeast(f32),
     Exactly(f32),
+    /// Multiple of the line of a slide: 1.2 times the size for every font, and the room goes over the text.
+    Slide(f32),
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -245,6 +247,10 @@ pub struct RunFmt {
     pub strike: bool,
     pub double_strike: bool,
     pub color: Option<Rgb>,
+    /// From 0, which leaves the place of the text empty, to 1.
+    pub opacity: f32,
+    /// The colour and the opacity of the outline of the letters.
+    pub edge: Option<(Rgb, f32)>,
     pub back: Option<Rgb>,
     pub sup: bool,
     pub sub: bool,
@@ -276,6 +282,8 @@ impl Default for RunFmt {
             strike: false,
             double_strike: false,
             color: None,
+            opacity: 1.0,
+            edge: None,
             back: None,
             sup: false,
             sub: false,
@@ -375,6 +383,8 @@ pub enum Paint {
     Flat(Rgb, f32),
     /// Angle in degrees, then place, colour and opacity of each step.
     Blend(f32, Vec<(f32, Rgb, f32)>),
+    /// The same steps in circles, from a point given as parts of the width and of the height.
+    Round((f32, f32), Vec<(f32, Rgb, f32)>),
 }
 
 
