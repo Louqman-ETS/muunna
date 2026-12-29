@@ -84,6 +84,9 @@ Signed or protected documents are left alone. mp3, m4a and other sounds already 
 - **macOS**: *Convert with Muunna…* is there at once and opens the window. For the *Convert* submenu, allow the
   Muunna extension in *System Settings › General › Login Items & Extensions*; the app has a button that opens this page.
 
+Work that lasts more than a few seconds opens a window with its progress and *Cancel*. Closing this window does not stop
+the work.
+
 ## Updates
 
 Muunna looks on GitHub for a newer version a few times a day at most, downloads it in the background, compares it with

@@ -84,8 +84,12 @@ fn next(events: &Events) -> Msg {
     Msg::Events(list)
 }
 
-/// Returns whether the app must open again.
-pub fn run() -> bool {
+/// Work already started, for the window that is about to open.
+static STARTED: Mutex<Option<(Model, Receiver<Event>)>> = Mutex::new(None);
+
+/// Opens the window, around work already started if there is some. Returns whether the app must open again.
+pub fn run(started: Option<(Model, Receiver<Event>)>) -> bool {
+    *STARTED.lock().unwrap_or_else(|e| e.into_inner()) = started;
     if let Err(e) = App::run_component::<Main>(()) {
         dialogs::error("Muunna", &e.message());
     }
@@ -114,9 +118,18 @@ impl Component for Main {
         // Before reading the inbox: files that arrive in between ring the bell.
         let bell = Bell::new();
         let icon = std::env::current_exe().ok().map(|e| e.with_file_name("muunna.ico")).filter(|i| i.exists()).map(|i| i.display().to_string());
-        let mut model = Model::new();
-        let (files, mode) = inbox::receive();
-        model.receive(files, mode);
+        let started = STARTED.lock().unwrap_or_else(|e| e.into_inner()).take();
+        // The window of some work leaves the inbox to the one the user opens.
+        let own = started.is_none();
+        let (model, events) = match started {
+            Some((model, rx)) => (model, Some(Arc::new(Mutex::new(rx)))),
+            None => {
+                let mut model = Model::new();
+                let (files, mode) = inbox::receive();
+                model.receive(files, mode);
+                (model, None)
+            }
+        };
         let mut right_click = menu::registered();
         // First start: the menu entry is what makes the app handy, and one switch removes it.
         let seen = muunna_app::model::config_dir().map(|d| d.join("menu.txt"));
@@ -131,7 +144,7 @@ impl Component for Main {
             bell,
             icon,
             width: first_width(),
-            events: None,
+            events,
             update: update::state(),
             trouble: None,
             updates: false,
@@ -142,7 +155,10 @@ impl Component for Main {
         }
         // Loading the fonts early makes the first PDF as quick as the next ones.
         std::thread::spawn(muunna_core::doc::pdf_write::warm_up);
-        m.watch(context);
+        if own {
+            m.watch(context);
+        }
+        m.listen(context);
         m
     }
 
@@ -545,7 +561,7 @@ impl Main {
         let (done, total) = m.progress();
         let mut foot: Vec<View> = Vec::new();
         if m.running {
-            foot.push(ProgressBar::new().maximum(total.max(1) as f64).value(done as f64).into());
+            foot.push(ProgressBar::new().is_indeterminate(done == 0).maximum(total.max(1) as f64).value(done as f64).into());
         } else if m.approximate() {
             foot.push(TextBlock::new().text(text::approximate()).font_size(12.0).opacity(0.7).into());
         } else if m.mode == Mode::Merge && !m.finished() {

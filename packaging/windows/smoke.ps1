@@ -128,18 +128,10 @@ Remove-ItemProperty $scale TextScaleFactor -ErrorAction Ignore
 Remove-Item $kept -ErrorAction Ignore
 Set-Culture $lang
 
-'--- a video opens the window'
+'--- a video made lighter from the menu'
 Start-Process $app "--compress `"$dir\film.mp4`""
-try {
-    Check 'it is in the list' ([bool](Find 'film.mp4'))
-    Start-Sleep 1
-    Shot 'compress-files'
-    $test = New-Object Windows.Automation.AndCondition (New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::NameProperty), 'Compresser'), (New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ClassNameProperty), 'Button')
-    [Windows.Automation.AutomationElement]::RootElement.FindFirst('Descendants', $test).GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
-    Check 'the lighter video is made' (WaitFor { Test-Path "$dir\film - *.mp4" } 40)
-    Start-Sleep 1
-    Shot 'compress-done'
-} catch { Check "compress: $_" $false }
+Check 'the lighter video is made' (WaitFor { Test-Path "$dir\film - *.mp4" } 40)
+Start-Sleep 1
 Get-Process Muunna -ErrorAction Ignore | Stop-Process -Force
 
 '--- several files in one'
@@ -238,8 +230,16 @@ try {
     Check 'Cancel stops it' ($come -and (WaitFor { -not (Get-Process ffmpeg -ErrorAction Ignore) } 5))
     Start-Sleep 1
     Shot 'long-cancelled'
+    "      $(Get-ChildItem $slow -Force)"
     Check 'and leaves nothing behind' ((Made '*.webm') -eq 0 -and (Made '*.part') -eq 0)
     Get-Process Muunna, ffmpeg -ErrorAction Ignore | Stop-Process -Force; Start-Sleep 1; Remove-Item "$slow\.*", "$slow\*.webm" -ErrorAction Ignore -Force
+
+    $p = Start-Process $app "--compress $slow\film.mp4" -PassThru
+    $come = WaitFor { Windows } 12
+    Check 'a video made lighter opens it too' ($come -and [bool](Find 'film.mp4'))
+    if ($come) { Press 'Annuler' }
+    Check 'with the same Cancel' ($come -and (WaitFor { -not (Get-Process ffmpeg -ErrorAction Ignore) } 5) -and -not (Start-Sleep 1) -and (Made 'film*') -eq 1 -and (Made '*.part') -eq 0)
+    Get-Process Muunna, ffmpeg -ErrorAction Ignore | Stop-Process -Force; Start-Sleep 1
 
     # Closed by habit, the window does not take the work with it.
     $p = Start-Process $app "--convert mkv $slow\film.mp4" -PassThru
@@ -250,7 +250,7 @@ try {
     Check 'the video is made all the same, once' ((WaitFor { $p.HasExited } 90) -and (Made '*.mkv') -eq 1)
 
     # The full menu starts one program for each file.
-    ffmpeg -v error -y -f lavfi -i 'testsrc2=s=3000x2000:r=1:d=30,noise=alls=30:allf=t' "$slow\photo%02d.png"
+    ffmpeg -v error -y -f lavfi -i 'testsrc2=s=3000x2000:r=1:d=60,noise=alls=30:allf=t' "$slow\photo%02d.png"
     $n = Made 'photo*.png'
     Get-ChildItem "$slow\photo*.png" | ForEach-Object { Start-Process $app "--convert webp $($_.FullName)" }
     $come = WaitFor { Windows } 12

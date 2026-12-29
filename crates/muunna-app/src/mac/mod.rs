@@ -3,16 +3,17 @@
 mod window;
 
 use crate::Start;
-use muunna_app::model::{Goal, Mode};
-use muunna_app::{model, text, update};
+use muunna_app::model::{Event, Goal, Mode, Model};
+use muunna_app::{quiet, text, update};
 use muunna_core::Format;
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::*;
 use objc2_foundation::*;
-use std::cell::{Cell, OnceCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::path::PathBuf;
+use std::sync::mpsc::Receiver;
 use window::Window;
 
 pub fn main(start: Start) {
@@ -22,7 +23,7 @@ pub fn main(start: Start) {
     let app = NSApplication::sharedApplication(mtm);
     let files = match start {
         Start::Quiet(goal, files) => {
-            if let Some((title, list)) = model::quietly(&files, goal) {
+            if let Some((title, list)) = quiet::run(files, goal, |_, _| {}) {
                 alert(title, &list, mtm);
                 std::process::exit(1);
             }
@@ -35,6 +36,11 @@ pub fn main(start: Start) {
     let delegate = Delegate::new(files, mtm);
     app.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
     app.run();
+}
+
+fn delegate() -> Option<Retained<Delegate>> {
+    let app = NSApplication::sharedApplication(MainThreadMarker::new()?);
+    app.delegate()?.downcast::<Delegate>().ok()
 }
 
 /// The newer `activate` only exists since macOS 14.
@@ -87,6 +93,9 @@ pub struct Ivars {
     window: OnceCell<Retained<Window>>,
     /// Conversions started from the Finder and not finished yet.
     quiet: Cell<usize>,
+    /// Windows of those that last, with their number.
+    works: RefCell<Vec<(usize, Retained<Window>)>>,
+    started: Cell<usize>,
     asked: Cell<bool>,
     /// Held while the window is open.
     busy: Cell<Option<update::Busy>>,
@@ -120,13 +129,6 @@ define_class!(
             let mut open = Vec::new();
             for r in urls.iter().filter_map(|u| request(&u)) {
                 match r.goal {
-                    Some(goal) if model::needs_window(&r.files, goal) => {
-                        self.ivars().asked.set(true);
-                        self.show(Vec::new());
-                        if let Some(w) = self.ivars().window.get() {
-                            w.receive(r.files, Mode::Compress);
-                        }
-                    }
                     _ if r.merge => {
                         self.ivars().asked.set(true);
                         self.show(Vec::new());
@@ -182,6 +184,8 @@ impl Delegate {
             files: Cell::new(files),
             window: OnceCell::new(),
             quiet: Cell::new(0),
+            works: RefCell::default(),
+            started: Cell::new(0),
             asked: Cell::new(false),
             busy: Cell::new(None),
         });
@@ -203,28 +207,53 @@ impl Delegate {
         to_front(&app);
     }
 
+    /// Work from the Finder menu, which gets a window of its own if it lasts.
     fn work(&self, files: Vec<PathBuf>, goal: Goal) {
         let iv = self.ivars();
         iv.asked.set(true);
         iv.quiet.set(iv.quiet.get() + 1);
+        let number = iv.started.get();
+        iv.started.set(number + 1);
         std::thread::spawn(move || {
             let busy = update::busy();
-            let told = model::quietly(&files, goal);
+            let told = quiet::run(files, goal, move |m, rx| {
+                dispatch2::DispatchQueue::main().exec_async(move || {
+                    if let Some(d) = delegate() {
+                        d.follow(number, m, rx);
+                    }
+                });
+            });
             drop(busy);
             dispatch2::DispatchQueue::main().exec_async(move || {
-                let mtm = MainThreadMarker::new().expect("main queue");
-                if let Some((title, list)) = &told {
-                    alert(title, list, mtm);
+                let Some(d) = delegate() else { return };
+                let iv = d.ivars();
+                // A window says it by itself, unless it was closed before the end.
+                let seen = iv.works.borrow().iter().any(|w| w.0 == number && w.1.is_open());
+                if let Some((title, list)) = told.as_ref().filter(|_| !seen) {
+                    alert(title, list, d.mtm());
                 }
-                let app = NSApplication::sharedApplication(mtm);
-                let Some(d) = app.delegate().and_then(|d| d.downcast::<Delegate>().ok()) else { return };
-                let left = d.ivars().quiet.get().saturating_sub(1);
-                d.ivars().quiet.set(left);
-                if left == 0 && d.ivars().window.get().is_none() {
-                    app.terminate(None);
+                let left = iv.quiet.get().saturating_sub(1);
+                iv.quiet.set(left);
+                let open = iv.window.get().is_some_and(|w| w.is_open()) || iv.works.borrow().iter().any(|w| w.1.is_open());
+                if left == 0 && !open {
+                    NSApplication::sharedApplication(d.mtm()).terminate(None);
                 }
             });
         });
+    }
+
+    /// Opens a window around work already started.
+    fn follow(&self, number: usize, model: Model, events: Receiver<Event>) {
+        let (iv, mtm) = (self.ivars(), self.mtm());
+        NSApplication::sharedApplication(mtm).setActivationPolicy(NSApplicationActivationPolicy::Regular);
+        let w = Window::new(mtm);
+        w.follow(model, events);
+        // It is the window of the app, unless the user has opened one.
+        if iv.window.set(w.clone()).is_ok() {
+            iv.busy.set(Some(update::busy()));
+        }
+        w.appear();
+        iv.works.borrow_mut().push((number, w));
     }
 }
 

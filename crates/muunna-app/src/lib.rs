@@ -3,5 +3,6 @@
 
 pub mod inbox;
 pub mod model;
+pub mod quiet;
 pub mod text;
 pub mod update;
