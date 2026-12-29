@@ -119,6 +119,7 @@ foreach ($c in @('fr-CA', 100, ''), @('en-US', 100, ''), @('fr-CA', 100, $long),
         # A button that is cut off has less room after its word than before.
         $before = $t.Left - $b.Left; $after = $b.Right - $t.Right
         Check "$case, window of $($win.Width), $before before the word and $after after" ($before -gt 5 -and [Math]::Abs($before - $after) -le 2 -and $b.Right -lt $win.Right - 15)
+        Check "$case, on the screen" ($win.Right -le [System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Width)
         Shot "bar-$case"
     } catch { Check "${case}: $_" $false }
     Get-Process Muunna -ErrorAction Ignore | Stop-Process -Force

@@ -56,11 +56,11 @@ struct Main {
     asking: bool,
 }
 
-/// Wide enough for the bar at the bottom, whose words grow with the text size of Windows (1 to 2.25).
-/// Not wider than a small screen: past that, the name of the folder is shortened.
+/// Just wide enough for the bar at the bottom, whose words grow with the text size of Windows (1 to 2.25):
+/// Windows may open a wider one partly outside of a small screen.
 fn first_width() -> f64 {
     let text = UISettings::new().and_then(|s| s.TextScaleFactor()).unwrap_or(1.0);
-    (600.0 * text).clamp(600.0, 900.0)
+    450.0 + 150.0 * text.clamp(1.0, 2.25)
 }
 
 /// Rows drawn at most.
