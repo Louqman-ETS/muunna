@@ -4,6 +4,7 @@
 //! writer consumes it, so adding one format opens all its pairs at once.
 
 pub mod archive;
+pub mod compress;
 pub mod convert;
 pub mod data;
 pub mod doc;
@@ -15,7 +16,7 @@ pub mod sheet;
 mod pdf_word;
 mod word;
 
-pub use convert::{Job, Options, Outcome, common_targets, convert, default_output, menu_targets, targets};
+pub use convert::{Job, Menu, Options, Outcome, common_targets, convert, default_output, menu, targets};
 pub use format::{Fidelity, Format, Kind};
 
 #[derive(Debug, thiserror::Error)]
@@ -30,6 +31,8 @@ pub enum Error {
     Invalid(String),
     #[error("this PDF is protected by a password")]
     Encrypted,
+    #[error("this file is signed: any change would break its signature")]
+    Signed,
     #[error("no text found: the PDF is probably a scan")]
     NoText,
     #[error("no table found in this file")]

@@ -1,16 +1,55 @@
 //! State of the window, without any drawing.
 
-use muunna_core::{Fidelity, Format, Job, Options, common_targets, convert, default_output};
+use muunna_core::compress::{self, Compressed};
+use muunna_core::{Fidelity, Format, Job, Kind, Options, common_targets, convert, default_output};
 use rayon::prelude::*;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+
+/// What is wanted from the files.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Mode {
+    #[default]
+    Convert,
+    Compress,
+}
+
+impl Mode {
+    pub const ALL: [Mode; 2] = [Mode::Convert, Mode::Compress];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Mode::Convert => crate::text::convert_to(),
+            Mode::Compress => crate::text::compress(),
+        }
+    }
+
+    /// On the button that starts.
+    pub fn verb(self) -> &'static str {
+        match self {
+            Mode::Convert => crate::text::convert(),
+            Mode::Compress => crate::text::compress(),
+        }
+    }
+}
+
+/// One job, for one file or several.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Goal {
+    To(Format),
+    Lighter,
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Status {
     Waiting,
     Running,
     Done(Vec<PathBuf>),
+    /// Made lighter: the size before and after.
+    Lighter(PathBuf, u64, u64),
+    /// Nothing to gain without a visible loss.
+    Already,
     Skipped,
     Failed(String),
 }
@@ -39,8 +78,21 @@ impl Item {
                 [one] => one.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
                 many => crate::text::count(many.len()),
             },
+            Status::Lighter(file, before, after) => {
+                format!("{} · {}", file.file_name().unwrap_or_default().to_string_lossy(), crate::text::gain(*before, *after))
+            }
+            Status::Already => crate::text::already().into(),
             Status::Skipped => crate::text::skipped().into(),
             Status::Failed(e) => e.clone(),
+        }
+    }
+
+    /// First of the new files.
+    pub fn result(&self) -> Option<&Path> {
+        match &self.status {
+            Status::Done(f) => f.first().map(PathBuf::as_path),
+            Status::Lighter(f, ..) => Some(f),
+            _ => None,
         }
     }
 }
@@ -55,6 +107,7 @@ pub enum Event {
 #[derive(Clone, Debug, Default)]
 pub struct Model {
     pub items: Vec<Item>,
+    pub mode: Mode,
     /// Formats offered for the current list, with how faithful each one is.
     pub choices: Vec<(Format, Fidelity)>,
     pub target: Option<Format>,
@@ -130,9 +183,27 @@ impl Model {
     pub fn choose(&mut self, target: Format) {
         if self.choices.iter().any(|c| c.0 == target) && self.target != Some(target) {
             self.target = Some(target);
-            for i in &mut self.items {
-                i.status = Status::Waiting;
-            }
+            self.again();
+        }
+    }
+
+    pub fn set_mode(&mut self, mode: Mode) {
+        if !self.running && self.mode != mode {
+            self.mode = mode;
+            self.again();
+        }
+    }
+
+    fn again(&mut self) {
+        for i in &mut self.items {
+            i.status = Status::Waiting;
+        }
+    }
+
+    pub fn goal(&self) -> Option<Goal> {
+        match self.mode {
+            Mode::Convert => self.target.map(Goal::To),
+            Mode::Compress => self.items.iter().any(|i| i.format.is_some_and(compress::offered)).then_some(Goal::Lighter),
         }
     }
 
@@ -149,11 +220,11 @@ impl Model {
     }
 
     pub fn approximate(&self) -> bool {
-        self.choices.iter().any(|c| Some(c.0) == self.target && c.1 == Fidelity::Approximate)
+        self.mode == Mode::Convert && self.choices.iter().any(|c| Some(c.0) == self.target && c.1 == Fidelity::Approximate)
     }
 
     pub fn can_start(&self) -> bool {
-        !self.running && self.target.is_some() && self.items.iter().any(|i| i.format.is_some() && i.status == Status::Waiting)
+        !self.running && self.goal().is_some() && self.items.iter().any(|i| i.format.is_some() && i.status == Status::Waiting)
     }
 
     pub fn finished(&self) -> bool {
@@ -168,21 +239,22 @@ impl Model {
     }
 
     pub fn summary(&self) -> String {
-        let done = self.items.iter().filter(|i| matches!(i.status, Status::Done(_))).count();
+        let done = self.items.iter().filter(|i| i.result().is_some()).count();
         let failed = self.items.iter().filter(|i| matches!(i.status, Status::Failed(_))).count();
+        if self.mode == Mode::Compress {
+            let gained = self.items.iter().map(|i| if let Status::Lighter(_, b, a) = i.status { b.saturating_sub(a) } else { 0 }).sum();
+            return crate::text::summary_lighter(done, gained, failed);
+        }
         crate::text::summary(done, failed)
     }
 
     pub fn first_result(&self) -> Option<&Path> {
-        self.items.iter().find_map(|i| match &i.status {
-            Status::Done(f) => f.first().map(PathBuf::as_path),
-            _ => None,
-        })
+        self.items.iter().find_map(Item::result)
     }
 
     /// Starts the batch on other threads; `report` receives the events in any order.
     pub fn start(&mut self, report: impl Fn(Event) + Send + Sync + 'static) {
-        let Some(to) = self.target.filter(|_| self.can_start()) else { return };
+        let Some(goal) = self.goal().filter(|_| self.can_start()) else { return };
         self.running = true;
         self.cancel = Arc::new(AtomicBool::new(false));
         let cancel = self.cancel.clone();
@@ -190,18 +262,22 @@ impl Model {
         let work: Vec<(u64, PathBuf, Format)> =
             self.items.iter().filter(|i| i.status == Status::Waiting).filter_map(|i| Some((i.id, i.path.clone(), i.format?))).collect();
         std::thread::spawn(move || {
-            work.par_iter().for_each(|(id, path, from)| {
+            let one = |(id, path, from): &(u64, PathBuf, Format)| {
                 if cancel.load(Ordering::Relaxed) {
                     report(Event::Finished(*id, Status::Failed(crate::text::explain(&muunna_core::Error::Cancelled))));
                     return;
                 }
-                if *from == to {
+                if goal == Goal::To(*from) {
                     report(Event::Finished(*id, Status::Skipped));
                     return;
                 }
                 report(Event::Started(*id));
-                report(Event::Finished(*id, run_one(path, to, folder.as_deref(), &cancel)));
-            });
+                report(Event::Finished(*id, run_one(path, goal, folder.as_deref(), &cancel)));
+            };
+            // A video keeps the whole processor busy by itself: one after the other.
+            let (videos, others): (Vec<_>, Vec<_>) = work.into_iter().partition(|w| w.2.kind() == Kind::Video);
+            others.par_iter().for_each(&one);
+            videos.iter().for_each(&one);
             report(Event::AllDone);
         });
     }
@@ -234,25 +310,52 @@ impl Model {
     }
 }
 
-fn run_one(path: &Path, to: Format, folder: Option<&Path>, cancel: &AtomicBool) -> Status {
-    let job = Job { input: path.into(), output: default_output(path, to, folder), to, options: Options::default() };
-    match convert(&job, cancel) {
-        Ok(o) => Status::Done(o.files),
-        Err(e) => Status::Failed(crate::text::explain(&e)),
-    }
+fn run_one(path: &Path, goal: Goal, folder: Option<&Path>, cancel: &AtomicBool) -> Status {
+    let made = match goal {
+        Goal::To(to) => {
+            let job = Job { input: path.into(), output: default_output(path, to, folder), to, options: Options::default() };
+            convert(&job, cancel).map(|o| Status::Done(o.files))
+        }
+        Goal::Lighter => match Format::detect(path).filter(|f| compress::offered(*f)) {
+            None => return Status::Failed(crate::text::not_lighter().into()),
+            Some(from) => compress::compress(path, &compress::output(path, from, crate::text::lighter_suffix(), folder), cancel).map(|r| match r {
+                Compressed::Lighter { file, before, after } => Status::Lighter(file, before, after),
+                Compressed::Already => Status::Already,
+            }),
+        },
+    };
+    made.unwrap_or_else(|e| Status::Failed(crate::text::explain(&e)))
 }
 
-/// Converts without any window, for the right-click menu. Returns what went wrong, file by file.
-pub fn convert_quietly(files: &[PathBuf], to: Format) -> Vec<(PathBuf, String)> {
+/// Works without any window, for the right-click menu. Returns what there is to say, file by
+/// file, under a title; nothing when all went as expected.
+pub fn quietly(files: &[PathBuf], goal: Goal) -> Option<(&'static str, Vec<(PathBuf, String)>)> {
     let cancel = AtomicBool::new(false);
-    files
+    let done: Vec<(PathBuf, Status)> = files
         .par_iter()
-        .filter(|f| Format::detect(f) != Some(to))
-        .filter_map(|f| match run_one(f, to, None, &cancel) {
-            Status::Failed(e) => Some((f.clone(), e)),
+        .filter(|f| !matches!(goal, Goal::To(to) if Format::detect(f) == Some(to)))
+        .map(|f| (f.clone(), run_one(f, goal, None, &cancel)))
+        .collect();
+    let failed = done.iter().any(|d| matches!(d.1, Status::Failed(_)));
+    let title = match (failed, goal) {
+        (true, Goal::To(_)) => crate::text::failed_title(),
+        (true, Goal::Lighter) => crate::text::lighter_failed_title(),
+        (false, _) => crate::text::already_title(),
+    };
+    let lines: Vec<(PathBuf, String)> = done
+        .into_iter()
+        .filter_map(|(f, s)| match s {
+            Status::Failed(e) => Some((f, e)),
+            Status::Already => Some((f, crate::text::already().into())),
             _ => None,
         })
-        .collect()
+        .collect();
+    (!lines.is_empty()).then_some((title, lines))
+}
+
+/// Long work deserves a window, which shows how it goes.
+pub fn needs_window(files: &[PathBuf], goal: Goal) -> bool {
+    goal == Goal::Lighter && files.iter().any(|f| Format::from_name(f).is_some_and(|f| f.kind() == Kind::Video))
 }
 
 fn collect(p: &Path, depth: usize, out: &mut Vec<PathBuf>) {
@@ -374,6 +477,36 @@ mod tests {
         assert_eq!(m.items.iter().map(|i| &i.path).collect::<Vec<_>>(), [&path, &after]);
         assert_eq!(m.first_result(), Some(d.join("next.pdf").as_path()));
         assert!(m.can_start());
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn lighter_files_sit_beside_the_originals() {
+        let d = temp("lighter");
+        let big = "The same words again and again. ".repeat(3000);
+        let page = muunna_core::convert(
+            &Job {
+                input: { std::fs::write(d.join("a.txt"), &big).unwrap(); d.join("a.txt") },
+                output: d.join("a.pdf"),
+                to: Format::Pdf,
+                options: Options::default(),
+            },
+            &AtomicBool::new(false),
+        );
+        assert!(page.is_ok());
+        let before = std::fs::read(d.join("a.pdf")).unwrap();
+        let mut m = Model { folder: None, ..Default::default() };
+        m.add([d.join("a.pdf"), d.join("a.txt")]);
+        m.set_mode(Mode::Compress);
+        assert!(m.can_start());
+        let (tx, rx) = mpsc::channel();
+        m.start(move |e| drop(tx.send(e)));
+        while m.running {
+            m.apply(rx.recv().unwrap());
+        }
+        assert!(matches!(m.items[0].status, Status::Lighter(..) | Status::Already), "{:?}", m.items);
+        assert!(matches!(m.items[1].status, Status::Failed(_)));
+        assert_eq!(std::fs::read(d.join("a.pdf")).unwrap(), before);
         std::fs::remove_dir_all(d).unwrap();
     }
 

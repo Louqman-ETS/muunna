@@ -4,13 +4,16 @@
 #[cfg(target_os = "macos")]
 mod mac {
     use muunna_app::text;
-    use muunna_core::{Format, menu_targets};
+    use muunna_core::{Format, menu};
     use objc2::rc::Retained;
     use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
     use objc2_app_kit::{NSMenu, NSMenuItem, NSWorkspace};
     use objc2_finder_sync::{FIFinderSync, FIFinderSyncController, FIFinderSyncProtocol, FIMenuKind};
     use objc2_foundation::*;
     use std::path::PathBuf;
+
+    /// Tag of "Compress"; the formats are numbered from zero, and -1 opens the window.
+    const LIGHTER: isize = -2;
 
     define_class!(
         // SAFETY: FIFinderSync is made to be subclassed and `Sync` does not implement `Drop`.
@@ -43,7 +46,14 @@ mod mac {
                 let to = usize::try_from(item.tag()).ok().and_then(|i| Format::ALL.get(i));
                 let url = NSURLComponents::new();
                 url.setScheme(Some(&NSString::from_str("muunna")));
-                url.setHost(Some(&NSString::from_str(if to.is_some() { "convert" } else { "open" })));
+                let ask = if item.tag() == LIGHTER {
+                    "compress"
+                } else if to.is_some() {
+                    "convert"
+                } else {
+                    "open"
+                };
+                url.setHost(Some(&NSString::from_str(ask)));
                 let query = |k: &str, v: &str| NSURLQueryItem::queryItemWithName_value(&NSString::from_str(k), Some(&NSString::from_str(v)));
                 let mut q: Vec<_> = to.iter().map(|t| query("to", t.ext())).collect();
                 q.extend(files.iter().map(|f| query("file", &f.to_string_lossy())));
@@ -70,8 +80,8 @@ mod mac {
         // here: it is copied and sent to Finder, so no other thread ever touches it.
         let mtm = unsafe { MainThreadMarker::new_unchecked() };
         let files = selection();
-        let to = menu_targets(&files);
-        log(&format!("menu for {} files: {} formats", files.len(), to.len()));
+        let to = menu(&files);
+        log(&format!("menu for {} files: {} formats, lighter {}", files.len(), to.formats.len(), to.lighter));
         if to.is_empty() {
             return None;
         }
@@ -84,17 +94,21 @@ mod mac {
             i
         };
         let sub = NSMenu::new(mtm);
-        for t in to {
+        for t in to.formats {
             let tag = Format::ALL.iter().position(|f| *f == t).map_or(-1, |i| i as isize);
             sub.addItem(&item(text::format(t), tag));
         }
+        sub.addItem(&NSMenuItem::separatorItem(mtm));
+        if to.lighter {
+            sub.addItem(&item(text::compress(), LIGHTER));
+        }
         sub.addItem(&item(text::more(), -1));
-        let menu = NSMenu::new(mtm);
+        let whole = NSMenu::new(mtm);
         let holder = NSMenuItem::new(mtm);
         holder.setTitle(&NSString::from_str(text::convert()));
         holder.setSubmenu(Some(&sub));
-        menu.addItem(&holder);
-        Some(menu)
+        whole.addItem(&holder);
+        Some(whole)
     }
 
     fn selection() -> Vec<PathBuf> {

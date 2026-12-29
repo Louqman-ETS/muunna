@@ -6,6 +6,7 @@ mod short;
 mod window;
 
 use crate::Start;
+use muunna_app::model::Mode;
 use muunna_app::{inbox, model, text, update};
 use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HANDLE};
 use windows::Win32::Globalization::GetUserDefaultLocaleName;
@@ -40,18 +41,19 @@ pub fn main(start: Start) {
     let n = unsafe { GetUserDefaultLocaleName(&mut name) };
     text::set_language(&String::from_utf16_lossy(&name[..(n.max(1) - 1) as usize]));
     match start {
-        Start::Quiet(to, files) => {
+        Start::Quiet(goal, files) if model::needs_window(&files, goal) => window(&files, Mode::Compress),
+        Start::Quiet(goal, files) => {
             let busy = update::busy();
-            let failed = model::convert_quietly(&files, to);
+            let told = model::quietly(&files, goal);
             drop(busy);
             update::start_background();
-            if !failed.is_empty() {
-                let lines: Vec<String> = failed
+            if let Some((title, list)) = told {
+                let lines: Vec<String> = list
                     .iter()
                     .take(10)
                     .map(|(f, e)| format!("{}\n{e}", f.file_name().unwrap_or(f.as_os_str()).to_string_lossy()))
                     .collect();
-                dialogs::error(text::failed_title(), &lines.join("\n\n"));
+                dialogs::error(title, &lines.join("\n\n"));
                 std::process::exit(1);
             }
         }
@@ -63,20 +65,22 @@ pub fn main(start: Start) {
         Start::Refresh => std::process::exit(i32::from(menu::registered() && menu::register().is_err())),
         Start::Update => {}
         Start::ShortMenu(on) => std::process::exit(short::main(on)),
-        Start::Window(files) => {
-            // One window for all: later starts pass their files to it.
-            // SAFETY: the handle is kept open on purpose until the process ends.
-            let first = unsafe { CreateMutexW(None, false, w!("Local\\MuunnaWindow")).is_ok() && GetLastError() != ERROR_ALREADY_EXISTS };
-            if !files.is_empty() || !first {
-                let _ = inbox::send(&files);
-                Bell::new().ring();
-            }
-            if first {
-                let busy = update::busy();
-                let reopen = window::run();
-                drop(busy);
-                update::leave(reopen);
-            }
-        }
+        Start::Window(files) => window(&files, Mode::Convert),
+    }
+}
+
+/// One window for all: later starts pass their files to it.
+fn window(files: &[std::path::PathBuf], mode: Mode) {
+    // SAFETY: the handle is kept open on purpose until the process ends.
+    let first = unsafe { CreateMutexW(None, false, w!("Local\\MuunnaWindow")).is_ok() && GetLastError() != ERROR_ALREADY_EXISTS };
+    if !files.is_empty() || !first {
+        let _ = inbox::send(files, mode);
+        Bell::new().ring();
+    }
+    if first {
+        let busy = update::busy();
+        let reopen = window::run();
+        drop(busy);
+        update::leave(reopen);
     }
 }

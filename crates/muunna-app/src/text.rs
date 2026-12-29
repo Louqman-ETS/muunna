@@ -26,8 +26,14 @@ macro_rules! texts {
 texts! {
     convert = "Convertir", "Convert";
     convert_to = "Convertir en", "Convert to";
+    compress = "Compresser", "Compress";
+    lighter_suffix = " - compressé", " - compressed";
+    already = "Déjà bien compressé : rien à gagner sans perte visible", "Already well compressed: nothing to gain without a visible loss";
+    already_title = "Rien à compresser de plus", "Nothing more to compress";
+    not_lighter = "Ce type de fichier ne se compresse pas ici", "This type of file cannot be compressed here";
+    lighter_failed_title = "La compression a échoué", "The compression failed";
     drop_here = "Déposer des fichiers ici", "Drop files here";
-    drop_hint = "Les conversions se font sur cet ordinateur, sans Internet.", "Files are converted on this computer, offline.";
+    drop_hint = "Convertir ou compresser : tout se fait sur cet ordinateur, sans Internet.", "Convert or compress: everything happens on this computer, offline.";
     choose_files = "Choisir des fichiers…", "Choose files…";
     add_files = "Ajouter…", "Add…";
     clear = "Tout retirer", "Remove all";
@@ -38,7 +44,7 @@ texts! {
     show_result = "Afficher", "Show";
     more = "Autres formats ou dossier…", "More formats or folder…";
     waiting = "En attente", "Waiting";
-    running = "Conversion…", "Converting…";
+    running = "En cours…", "Working…";
     done = "Terminé", "Done";
     skipped = "Déjà dans ce format", "Already in this format";
     unknown = "Format non reconnu", "Unknown format";
@@ -102,6 +108,37 @@ pub fn summary(done: usize, failed: usize) -> String {
     }
 }
 
+/// `4.2 MB`, with the decimal comma in French.
+pub fn size(bytes: u64) -> String {
+    let (mut v, mut u) = (bytes as f64 / 1000.0, 0);
+    while v >= 999.5 && u < 2 {
+        v /= 1000.0;
+        u += 1;
+    }
+    let n = if v < 9.95 { format!("{v:.1}") } else { format!("{v:.0}") };
+    if fr() { format!("{} {}", n.replace('.', ","), ["ko", "Mo", "Go"][u]) } else { format!("{n} {}", ["kB", "MB", "GB"][u]) }
+}
+
+/// `4.2 MB → 1.9 MB (−55 %)`
+pub fn gain(before: u64, after: u64) -> String {
+    let less = 100 - (after * 100).div_ceil(before.max(1)).min(100);
+    format!("{} → {} (−{less}{}%)", size(before), size(after), if fr() { "\u{a0}" } else { "" })
+}
+
+pub fn summary_lighter(done: usize, gained: u64, failed: usize) -> String {
+    let base = match (fr(), done) {
+        (true, 0) => "Rien à compresser de plus".to_string(),
+        (true, _) => format!("{} compressé{}, {} de moins", count(done), if done > 1 { "s" } else { "" }, size(gained)),
+        (false, 0) => "Nothing more to compress".to_string(),
+        (false, _) => format!("{} compressed, {} less", count(done), size(gained)),
+    };
+    match (failed, fr()) {
+        (0, _) => base,
+        (n, true) => format!("{base}, {n} en échec"),
+        (n, false) => format!("{base}, {n} failed"),
+    }
+}
+
 /// Explains an error in words that say what to do.
 pub fn explain(e: &Error) -> String {
     if !fr() {
@@ -119,7 +156,8 @@ pub fn explain(e: &Error) -> String {
         Error::Unsupported { from, to } => format!("Impossible de passer de {from} à {to}"),
         Error::UnknownFormat => "Format non reconnu".into(),
         Error::Invalid(_) => "Fichier abîmé ou illisible".into(),
-        Error::Encrypted => "PDF protégé par un mot de passe".into(),
+        Error::Encrypted => "Fichier protégé par un mot de passe".into(),
+        Error::Signed => "Fichier signé : le modifier annulerait la signature".into(),
         Error::NoText => "Aucun texte trouvé : ce PDF est sûrement un scan".into(),
         Error::NoTable => "Aucun tableau trouvé dans ce fichier".into(),
         Error::MissingTool(t) => format!("Il faut installer {t} pour cette conversion"),
