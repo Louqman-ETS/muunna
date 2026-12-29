@@ -90,6 +90,20 @@ Start-Sleep 2
 Shot 'window-done'
 Get-Process Muunna -ErrorAction Ignore | Stop-Process -Force
 
+'--- a video opens the window'
+Start-Process $app "--compress `"$dir\film.mp4`""
+try {
+    Check 'it is in the list' ([bool](Find 'film.mp4'))
+    Start-Sleep 1
+    Shot 'compress-files'
+    $test = New-Object Windows.Automation.AndCondition (New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::NameProperty), 'Compresser'), (New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ClassNameProperty), 'Button')
+    [Windows.Automation.AutomationElement]::RootElement.FindFirst('Descendants', $test).GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+    Check 'the lighter video is made' (WaitFor { Test-Path "$dir\film - *.mp4" } 40)
+    Start-Sleep 1
+    Shot 'compress-done'
+} catch { Check "compress: $_" $false }
+Get-Process Muunna -ErrorAction Ignore | Stop-Process -Force
+
 '--- right-click for real'
 try {
     Start-Process explorer.exe "`"$dir`""
