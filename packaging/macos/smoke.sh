@@ -44,6 +44,13 @@ done
 "$cli" "$dir/guide.md" --to pdf -o "$dir/une.pdf"
 check "pdf -> docx" "$cli" "$dir/une.pdf" --to docx -o "$dir/retour.docx"
 
+echo "--- what could not be kept"
+for c in "scan.pdf docx scan" "formula.docx pdf equation" "chart.pptx pdf chart" "guide.md docx"; do
+  set -- $c
+  said=$("$cli" "samples/$1" --to "$2" -o "/tmp/muunna-kept-$1.$2" 2>&1 >/dev/null); code=$?
+  if [ -n "${3:-}" ]; then check "$1 -> $2: $said" grep -q "$3" <<<"$said"; else check "$1 -> $2 says nothing" [ "$code$said" = 0 ]; fi
+done
+
 echo "--- lighter files"
 "$cli" "$dir/photo.png" --to jpg -q 97 -o "$dir/grande.jpg"
 prints=$(cd "$dir" && shasum grande.jpg une.pdf film.mp4 photo.png rapport.docx)
@@ -94,6 +101,48 @@ check "the Convert button makes files" wait_for more
 sleep 1
 shot window-done
 osascript -e 'tell application "Muunna" to quit' ; killall Muunna 2>/dev/null
+
+echo "--- what could not be kept, in both languages"
+less="$HOME/Desktop/pertes"
+mkdir -p "$less"; cp samples/{chart.pptx,formula.docx,scan.pdf,rapport.docx} "$less/"
+told() { # each look takes a second or two
+  local all
+  for _ in 1 2 3 4 5 6; do
+    all=$(osascript -e 'tell application "System Events" to tell process "Muunna" to get entire contents of window 1' 2>&1)
+    grep -qF "$1" <<<"$all" && return 0
+    sleep 0.5
+  done
+  echo "      on the screen: $all"; return 1
+}
+kept() { # language, chart, equation, scan
+  defaults write -g AppleLanguages -array "$1"
+  open -a $app "$less"/{chart.pptx,formula.docx,rapport.docx}
+  sleep 3
+  osascript -e 'tell application "System Events" to tell process "Muunna" to key code 36'
+  check "$1, under the file: $2" told "$2"
+  check "$1, under the file: $3" told "$3"
+  shot "lost-$1-office"
+  osascript -e 'tell application "Muunna" to quit'; killall Muunna 2>/dev/null; sleep 1
+  open -a $app "$less/scan.pdf"
+  sleep 3
+  osascript -e 'tell application "System Events" to tell process "Muunna" to key code 36'
+  check "$1, under the file: $4" told "$4"
+  shot "lost-$1-scan"
+  osascript -e 'tell application "Muunna" to quit'; killall Muunna 2>/dev/null; sleep 1
+  # From the menu: one message, and nothing when nothing is lost.
+  open "$(python3 -c "import sys,urllib.parse as u; print('muunna://convert?to=pdf&file='+u.quote(sys.argv[1]))" "$less/chart.pptx")"
+  check "$1, after the menu: $2" told "$2"
+  shot "lost-$1-menu"
+  osascript -e 'tell application "System Events" to tell process "Muunna" to click button 1 of window 1'
+  check "$1, the message closes" wait_for gone
+  open "$(python3 -c "import sys,urllib.parse as u; print('muunna://convert?to=pdf&file='+u.quote(sys.argv[1]))" "$less/rapport.docx")"
+  sleep 3
+  check "$1, a conversion that loses nothing says nothing" gone
+}
+gone() { ! pgrep -x Muunna >/dev/null; }
+kept fr "1 graphique n’a pas été gardé" "1 formule n’a pas été gardée telle quelle" "Ce PDF est un scan : son texte ne peut pas être modifié"
+kept en "1 chart was left out" "1 equation was not kept as it was" "This PDF is a scan: its text cannot be edited"
+defaults write -g AppleLanguages -array "${LANGUAGE:-en}"
 
 echo "--- a video opens the window"
 open "$(python3 -c "import sys,urllib.parse as u; print('muunna://compress?file='+u.quote(sys.argv[1]))" "$dir/film.mp4")"

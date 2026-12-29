@@ -30,6 +30,14 @@ foreach ($c in @('guide.md pdf', 'guide.md docx', 'rapport.docx pdf', 'photo.png
 if ($env:SHOTS_IN_LOG) { 'SHOT pdf ' + [Convert]::ToBase64String([IO.File]::ReadAllBytes("$dir\une.pdf")) }
 Check 'pdf -> docx' (Test-Path "$dir\retour.docx")
 
+'--- what could not be kept'
+foreach ($c in @('scan.pdf docx scan', 'formula.docx pdf equation', 'chart.pptx pdf chart', 'guide.md docx')) {
+    $f, $to, $word = $c.Split(' ')
+    # Through cmd: PowerShell takes the words of a program on its second output for errors.
+    $said = (cmd /c "`"$cli`" `"samples\$f`" --to $to -o `"$env:TEMP\muunna-kept-$f.$to`" 2>&1 1>nul") -join ' '
+    Check "$f -> ${to}: $said" ($LASTEXITCODE -eq 0 -and $(if ($word) { $said -match $word } else { -not $said }))
+}
+
 '--- lighter files'
 # The machine is a server: unlike the Windows of everybody, it has no video by default.
 if ((Get-WindowsFeature Server-Media-Foundation).InstallState -ne 'Installed') { [void](Install-WindowsFeature Server-Media-Foundation) }
@@ -126,6 +134,55 @@ foreach ($c in @('fr-CA', 100, ''), @('en-US', 100, ''), @('fr-CA', 100, $long),
 }
 Remove-ItemProperty $scale TextScaleFactor -ErrorAction Ignore
 Remove-Item $kept -ErrorAction Ignore
+Set-Culture $lang
+
+'--- what could not be kept, in both languages'
+$less = "$env:PUBLIC\pertes"
+New-Item -ItemType Directory $less -Force | Out-Null
+Copy-Item samples\chart.pptx, samples\formula.docx, samples\scan.pdf, samples\rapport.docx $less
+function Told($line, $seconds = 10) {
+    $like = { [Windows.Automation.AutomationElement]::RootElement.FindAll('Descendants', (New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ControlTypeProperty), ([Windows.Automation.ControlType]::Text))) | Where-Object { $_.Current.Name -like "*$line*" } }
+    [bool](WaitFor $like $seconds)
+}
+# The title and the words of the message of a program: Windows may show others.
+function Message($process) {
+    $test = New-Object Windows.Automation.AndCondition (New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ClassNameProperty), '#32770'), (New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ProcessIdProperty), $process.Id)
+    [void](WaitFor { $script:box = [Windows.Automation.AutomationElement]::RootElement.FindFirst('Children', $test); $script:box })
+    if ($box) { (@($box) + @($box.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition)) | ForEach-Object { $_.Current.Name }) -join ' | ' -replace '\s+', ' ' }
+}
+foreach ($c in @(
+    @('fr-CA', "1 graphique n’a pas été gardé", "1 formule n’a pas été gardée telle quelle", "Ce PDF est un scan : son texte ne peut pas être modifié", "Tout n’a pas été gardé", 'Convertir'),
+    @('en-US', '1 chart was left out', '1 equation was not kept as it was', 'This PDF is a scan: its text cannot be edited', 'Not everything was kept', 'Convert'))) {
+    $tag, $noChart, $noFormula, $noText, $title, $word = $c
+    $case = $tag.Substring(0, 2)
+    try {
+        Set-Culture $tag
+        $test = New-Object Windows.Automation.AndCondition (New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::NameProperty), $word), (New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ClassNameProperty), 'Button')
+        foreach ($w in @('office', "`"$less\chart.pptx`" `"$less\formula.docx`" `"$less\rapport.docx`"", $noChart, $noFormula), @('scan', "`"$less\scan.pdf`"", $noText)) {
+            $name, $files, $lines = $w
+            Start-Process $app $files
+            [void](WaitFor { $script:go = [Windows.Automation.AutomationElement]::RootElement.FindFirst('Descendants', $test); $script:go })
+            Start-Sleep 1
+            $go.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+            foreach ($line in $lines) { Check "$case, under the file: $line" (Told $line) }
+            Shot "lost-$case-$name"
+            Get-Process Muunna -ErrorAction Ignore | Stop-Process -Force
+        }
+        # From the menu: one message, and nothing when nothing is lost.
+        foreach ($m in @('pdf', 'chart.pptx', $noChart), @('docx', 'scan.pdf', $noText)) {
+            $to, $file, $line = $m
+            $p = Start-Process $app "--convert $to `"$less\$file`"" -PassThru
+            $said = Message $p
+            Check "$case, after the menu: $said" ($said -and $said.Contains($title) -and $said.Contains("$file $line"))
+            Shot "lost-$case-menu-$to"
+            $p.Refresh(); [void]$p.CloseMainWindow()
+            Check "$case, the message closes" ($p.WaitForExit(5000))
+        }
+        $p = Start-Process $app "--convert pdf `"$less\rapport.docx`"" -PassThru
+        Check "$case, a conversion that loses nothing says nothing" ($p.WaitForExit(20000))
+    } catch { Check "lost, ${case}: $_" $false }
+    Get-Process Muunna -ErrorAction Ignore | Stop-Process -Force
+}
 Set-Culture $lang
 
 '--- a video opens the window'
