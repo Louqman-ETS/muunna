@@ -105,6 +105,7 @@ check "the lighter video is made" wait_for video
 sleep 1
 shot compress-done
 osascript -e 'tell application "Muunna" to quit'; killall Muunna 2>/dev/null; sleep 1
+
 echo "--- several files in one"
 echo premier > "$dir/un.txt"; echo second > "$dir/deux.txt"; echo dernier > "$dir/trois.txt"
 open "$(python3 -c "import sys,urllib.parse as u; print('muunna://merge?'+'&'.join('file='+u.quote(f) for f in sys.argv[1:]))" "$dir"/{un,deux,trois}.txt)"
