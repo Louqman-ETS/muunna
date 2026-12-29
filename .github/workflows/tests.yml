@@ -5,7 +5,7 @@ name: Tests
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [try-cache]
 
 permissions:
   contents: read
@@ -32,5 +32,5 @@ jobs:
       - run: rustup toolchain install stable --profile minimal && rustup default stable
         shell: bash
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with: { save-if: "${{ github.event_name == 'push' }}" }
+        with: { save-if: false }
       - run: cargo test --release --locked -p muunna-core -p muunna-app -p muunna-cli

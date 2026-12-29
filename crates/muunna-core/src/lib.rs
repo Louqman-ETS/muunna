@@ -57,3 +57,4 @@ pub(crate) fn invalid(e: impl std::fmt::Display) -> Error {
 
 /// Upper bound for any single decompressed entry (protects against zip bombs).
 pub(crate) const MAX_ENTRY: u64 = 1 << 30;
+// trial
