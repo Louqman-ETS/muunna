@@ -49,6 +49,9 @@ place. Not there yet: lines, arrows and outlines, the colours of tables, charts 
 headers with page numbers, links. What Word cannot hold (drawings, turned text) becomes a picture at the same
 place. *Approximate* results keep the text, headings, lists, tables and pictures, not the exact layout.
 Not there yet: equations and charts of Word files, and reading the text of a scan.
+When a chart or an equation of a Word, PowerPoint, OpenDocument or Excel file could not be kept, or when a PDF is a
+scan whose text cannot be edited, Muunna says so: under the file in the window, in one message after a right-click,
+and in the command line.
 
 ## Compress
 
@@ -135,6 +138,9 @@ input to stdout. Paths must be UTF-8. Results can arrive in any order. The zero-
 {"version":1,"index":0,"input":"a.tsv","status":"ok","files":["a (2).csv"]}
 {"version":1,"index":1,"input":"b.tsv","status":"error","error":{"code":"io"},"partial_outputs_possible":true}
 ```
+
+`lost` is there only when the result does not hold everything:
+`"lost":{"charts":1,"equations":0,"scan":false}`. `scan` means that a PDF has no text, only pictures of its pages.
 
 `files` lists all paths actually written. A failed conversion may already have written
 some files. After an interruption, missing indices have an unknown outcome. Exit codes
