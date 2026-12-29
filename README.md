@@ -41,6 +41,11 @@ difference, and **Merge** makes one file of several.
 | mp3, m4a, wav, flac, ogg, opus, aiff, mp4, mov, mkv, webm, avi | each other, with [FFmpeg](https://ffmpeg.org) installed |
 | doc, ppt, odp | PDF and documents, with [LibreOffice](https://www.libreoffice.org) installed |
 
+**FFmpeg** is a free program, apart from Muunna and optional: images, PDF and documents work without it. When a file
+needs it, the window says so and offers **Install FFmpeg…**. After a confirmation, winget (Windows) or
+[Homebrew](https://brew.sh) (macOS) downloads it, and the file can be converted at once. Where neither can do it, the
+[FFmpeg page](https://ffmpeg.org/download.html) opens in the browser. The FFmpeg of Homebrew cannot write ogg files.
+
 **Word to PDF** keeps the pages, fonts, tables, headers and pictures, without Word on the computer.
 **PowerPoint to PDF** makes one page of each visible slide, with its size, background, texts and pictures at their
 place. Not there yet: lines, arrows and outlines, the colours of tables, charts and SmartArt. With
@@ -88,7 +93,8 @@ Signed or protected documents are left alone. mp3, m4a and other sounds already 
 
 Muunna looks on GitHub for a newer version a few times a day at most, downloads it in the background, compares it with
 the fingerprint GitHub gives and installs it when it is closed. Nothing about you or your files is sent. *Automatic
-updates* in the window (Windows) or in the Muunna menu (macOS) turns this off: Muunna then never uses the network.
+updates* in the window (Windows) or in the Muunna menu (macOS) turns this off: Muunna then only uses the network if you
+ask it to install FFmpeg.
 
 ## Standalone CLI archive
 
