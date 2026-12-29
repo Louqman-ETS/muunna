@@ -6,12 +6,26 @@ A fast, native file converter for macOS and Windows. Right-click a file, choose 
 the result appears next to the original, which is never modified. **Compress** makes files lighter without a visible
 difference, and **Merge** makes one file of several.
 
+**[Download Muunna for Windows or macOS](https://github.com/Louqman-ETS/muunna/releases)**: under the newest version, open
+*Assets* and take the `.exe` file for Windows 10 and 11, or the `.dmg` file for macOS 11 and later. No account needed.
+
+> Early version. Not signed by Apple or Microsoft yet, so both systems show a warning at the first start.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/window-windows-dark.png">
+    <img src="docs/window-windows-light.png" width="410" alt="The Muunna window on Windows: a list of five files (Word, Excel, Markdown, JPEG and SVG), the choices “Convert to”, “PDF” and “Next to the original”, and the Convert button.">
+  </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/window-macos-dark.png">
+    <img src="docs/window-macos-light.png" width="410" alt="The Muunna window on macOS, after the conversion: “5 files converted”, each original with its new PDF and a Show button.">
+  </picture>
+</p>
+
 - **Private.** Files never leave the computer. No account, no tracking.
 - **Native.** AppKit on macOS, WinUI 3 on Windows. No web page in disguise.
 - **Fast.** Written in Rust, uses every core, converts whole batches at once.
 - **Free and open source**, under the [MIT licence](LICENSE).
-
-> Early version. Not signed by Apple or Microsoft yet, so both systems show a warning at the first start.
 
 ## What it converts
 
