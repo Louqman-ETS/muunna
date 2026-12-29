@@ -5,7 +5,7 @@
 
 use muunna_app::text;
 use muunna_core::compress::offered;
-use muunna_core::{Format, targets};
+use muunna_core::{Format, merge, targets};
 use std::path::PathBuf;
 use windows::Win32::System::Registry::*;
 use windows::Win32::UI::Shell::{SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify};
@@ -85,6 +85,13 @@ pub fn register() -> Result<()> {
                 // ECF_SEPARATORBEFORE
                 set_number(&k, "CommandFlags", 0x20)?;
                 set(&format!("{k}\\command"), None, &format!("\"{exe}\" --compress \"%1\""))?;
+            }
+            // The menu cannot know how many files are selected.
+            if !merge::targets(&[*f]).is_empty() {
+                let k = format!("{root}\\shell\\91merge");
+                set(&k, Some("MUIVerb"), text::merge())?;
+                set(&k, Some("MultiSelectModel"), "Player")?;
+                set(&format!("{k}\\command"), None, &format!("\"{exe}\" --merge \"%1\""))?;
             }
             let k = format!("{root}\\shell\\99more");
             set(&k, Some("MUIVerb"), text::more())?;

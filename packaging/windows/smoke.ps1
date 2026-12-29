@@ -104,6 +104,35 @@ try {
 } catch { Check "compress: $_" $false }
 Get-Process Muunna -ErrorAction Ignore | Stop-Process -Force
 
+'--- several files in one'
+try {
+    $few = "$env:PUBLIC\ordre"; New-Item -ItemType Directory $few -Force | Out-Null
+    Set-Content "$few\un.txt" 'premier'; Set-Content "$few\deux.txt" 'second'; Set-Content "$few\trois.txt" 'dernier'
+    Start-Process $app "--merge $few\un.txt $few\deux.txt $few\trois.txt"
+    Check 'the window lists them by name' ([bool](Find '1. deux.txt'))
+    Start-Sleep 1
+    Shot 'merge-files'
+    # un.txt goes first with the mouse, then trois.txt before deux.txt with its button.
+    Drag '3. un.txt' '1. deux.txt'
+    Check 'the mouse changes the order' ([bool](Find '1. un.txt'))
+    Shot 'merge-dragged'
+    $test = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::NameProperty), 'Monter'
+    $all = [Windows.Automation.AutomationElement]::RootElement.FindAll('Descendants', $test)
+    $all[2].GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); Start-Sleep 1
+    Check 'the arrows too' ([bool](Find '2. trois.txt'))
+    Click 'Fusionner…'
+    Start-Sleep 3
+    Shot 'merge-save'
+    [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+    Check 'one file is made' (WaitFor { Test-Path "$few\Fusion.pdf" })
+    Start-Sleep 1
+    Shot 'merge-done'
+    & $cli "$few\Fusion.pdf" --to txt -o "$env:TEMP\fusion.txt"
+    $words = (Get-Content "$env:TEMP\fusion.txt") -join ' '
+    Check "in the order chosen: $words" ($words -match 'premier.*dernier.*second')
+} catch { Check "merge: $_" $false }
+Get-Process Muunna -ErrorAction Ignore | Stop-Process -Force
+
 '--- right-click for real'
 try {
     Start-Process explorer.exe "`"$dir`""

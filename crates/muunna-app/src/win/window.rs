@@ -22,7 +22,11 @@ enum Msg {
     Clear,
     Mode(Option<usize>),
     Target(Option<usize>),
+    Shift(u64, isize),
+    Arrange(Vec<u64>),
     Start,
+    /// Where to put the merged file; nothing if the user changed their mind.
+    Merge(Option<PathBuf>),
     Stop,
     Events(Vec<Event>),
     Reveal(PathBuf),
@@ -48,6 +52,9 @@ struct Main {
     updates: bool,
     asking: bool,
 }
+
+/// Rows drawn at most.
+const MOST_SHOWN: usize = 300;
 
 /// The user asked to restart into the new version.
 static REOPEN: AtomicBool = AtomicBool::new(false);
@@ -99,10 +106,7 @@ impl Component for Main {
         let icon = std::env::current_exe().ok().map(|e| e.with_file_name("muunna.ico")).filter(|i| i.exists()).map(|i| i.display().to_string());
         let mut model = Model::new();
         let (files, mode) = inbox::receive();
-        model.add(files);
-        if let Some(mode) = mode {
-            model.set_mode(mode);
-        }
+        model.receive(files, mode);
         let mut right_click = menu::registered();
         // First start: the menu entry is what makes the app handy, and one switch removes it.
         let seen = muunna_app::model::config_dir().map(|d| d.join("menu.txt"));
@@ -160,6 +164,21 @@ impl Component for Main {
                     self.model.choose(t);
                 }
             }
+            Msg::Shift(id, by) => self.model.shift(id, by),
+            Msg::Arrange(ids) => self.model.arrange(&ids),
+            Msg::Start if self.model.mode == Mode::Merge => {
+                if let Some((name, to)) = self.model.merged_name().zip(self.model.target) {
+                    let owner = dialogs::owner();
+                    context.spawn_background(move |_| Msg::Merge(dialogs::save(owner, &name, text::format(to))));
+                }
+            }
+            Msg::Merge(None) => {}
+            Msg::Merge(Some(out)) => {
+                let (tx, rx) = channel();
+                self.model.merge(out, move |e| drop(tx.send(e)));
+                self.events = self.model.running.then(|| Arc::new(Mutex::new(rx)));
+                self.listen(context);
+            }
             Msg::Start => {
                 let (tx, rx) = channel();
                 self.model.start(move |e| drop(tx.send(e)));
@@ -213,10 +232,7 @@ impl Component for Main {
                 let (files, mode) = inbox::receive();
                 // A second start without files only brings the window to the front.
                 let _ = context.activate_window();
-                self.model.add(files);
-                if let Some(mode) = mode {
-                    self.model.set_mode(mode);
-                }
+                self.model.receive(files, mode);
                 if more {
                     self.watch(context);
                 }
@@ -372,7 +388,25 @@ impl Main {
             .into()
     }
 
-    fn row(&self, item: &muunna_app::model::Item, context: &mut ViewContext<Self>) -> KeyedView {
+    /// Up and down, beside the mouse: for the keyboard, and for those who cannot drag.
+    fn moves(&self, at: usize, context: &mut ViewContext<Self>) -> View {
+        let id = self.model.items[at].id;
+        let one = |by: isize, glyph: &str, name: &str, context: &mut ViewContext<Self>| {
+            Button::new()
+                .style(ButtonStyle::Subtle)
+                .is_enabled(at.checked_add_signed(by).is_some_and(|t| t < self.model.items.len()))
+                .automation_name(name)
+                .on_click(context.message(Msg::Shift(id, by)))
+                .content(FontIcon::new().glyph(glyph).font_size(12.0))
+        };
+        let up = one(-1, "\u{E70E}", text::move_up(), context);
+        let down = one(1, "\u{E70D}", text::move_down(), context);
+        StackPanel::new().orientation(Orientation::Horizontal).children((up, down)).into()
+    }
+
+    fn row(&self, at: usize, context: &mut ViewContext<Self>) -> Border {
+        let item = &self.model.items[at];
+        let merge = self.model.mode == Mode::Merge;
         let failed = matches!(item.status, Status::Failed(_));
         let action: View = match &item.status {
             Status::Running => ProgressRing::new().is_active(true).width(18.0).height(18.0).into(),
@@ -389,26 +423,48 @@ impl Main {
         };
         let mut note = TextBlock::new().text(item.note()).font_size(12.0).text_trimming(TextTrimming::CharacterEllipsis);
         note = if failed { note.foreground(ThemeBrush::SystemCritical) } else { note.opacity(0.7) };
-        let row = Border::new()
+        let name = if merge { format!("{}. {}", at + 1, item.name()) } else { item.name() };
+        let moves: View = if merge && !self.model.running { self.moves(at, context) } else { Border::new().into() };
+        Border::new()
             .background(ThemeBrush::CardBackground)
             .border_brush(ThemeBrush::CardStroke)
             .border_thickness(Thickness::uniform(1.0))
             .corner_radius(CornerRadius::uniform(4.0))
             .padding(Thickness::xy(12.0, 8.0))
-            .content(Grid::new().columns([GridLength::STAR, GridLength::Auto]).column_spacing(12.0).children((
+            .content(Grid::new().columns([GridLength::STAR, GridLength::Auto, GridLength::Auto]).column_spacing(8.0).children((
                 StackPanel::new().children((
-                    TextBlock::new().text(item.name()).text_trimming(TextTrimming::CharacterEllipsis),
+                    TextBlock::new().text(name).text_trimming(TextTrimming::CharacterEllipsis),
                     note,
                 )),
-                Border::new().grid_column(1).vertical_alignment(VerticalAlignment::Center).content(action),
-            )));
-        keyed(item.id.to_string(), row)
+                Border::new().grid_column(1).vertical_alignment(VerticalAlignment::Center).content(moves),
+                Border::new().grid_column(2).vertical_alignment(VerticalAlignment::Center).content(action),
+            )))
+    }
+
+    /// The files, in a list where the mouse changes the order when it matters.
+    fn files(&self, context: &mut ViewContext<Self>) -> View {
+        // Very long lists stay fluid: the rest is summed up in the line above.
+        let shown = self.model.items.len().min(MOST_SHOWN);
+        if self.model.mode == Mode::Merge && self.model.items.len() == shown {
+            let items: Vec<DataItem> = (0..shown).map(|i| DataItem::new(self.model.items[i].id.to_string(), self.model.items[i].name()).content(self.row(i, context))).collect();
+            return ListView::new()
+                // The list keeps room around its rows, which the other lists do not have.
+                .margin(Thickness::new(-16.0, 0.0, -12.0, 0.0))
+                .selection_mode(ListViewSelectionMode::None)
+                .can_drag_items(!self.model.running)
+                .can_reorder_items(!self.model.running)
+                .allow_drop(!self.model.running)
+                .on_reordered(context.callback(|keys: Vec<Key>| Msg::Arrange(keys.iter().filter_map(|k| k.as_str()?.parse().ok()).collect())))
+                .items(items)
+                .into();
+        }
+        let rows: Vec<KeyedView> = (0..shown).map(|i| keyed(self.model.items[i].id.to_string(), self.row(i, context))).collect();
+        ScrollViewer::new().content(StackPanel::new().spacing(4.0).keyed_children(rows)).into()
     }
 
     fn list(&self, context: &mut ViewContext<Self>) -> View {
         let m = &self.model;
-        // Very long lists stay fluid: the rest is summed up in the line above.
-        let rows: Vec<KeyedView> = m.items.iter().take(300).map(|i| self.row(i, context)).collect();
+        let files = self.files(context);
         let head = if m.finished() { m.summary() } else { text::count(m.items.len()) };
         let top = Grid::new().columns([GridLength::STAR, GridLength::Auto, GridLength::Auto]).column_spacing(8.0).children((
             TextBlock::new().text(head).font_weight(FontWeight::SEMI_BOLD).vertical_alignment(VerticalAlignment::Center),
@@ -418,10 +474,16 @@ impl Main {
 
         let labels: Vec<String> = m.choices.iter().map(|c| text::format(c.0).to_string()).collect();
         let selected = m.choices.iter().position(|c| Some(c.0) == m.target);
-        let folder = DropDownButton::new().is_enabled(!m.running).content(m.folder_name()).menu(Menu::new(
+        let folder: View = if m.mode == Mode::Merge {
+            // Asked with the name, when the file is made.
+            Border::new().into()
+        } else {
+            DropDownButton::new().is_enabled(!m.running).content(m.folder_name()).menu(Menu::new(
             [MenuItem::item("beside", text::beside()), MenuItem::item("folder", text::choose_folder())],
             context.callback(|k: Key| if k == Key::from("folder") { Msg::PickFolder } else { Msg::Beside }),
-        ));
+            ))
+            .into()
+        };
         let act: View = if m.running {
             Button::new().on_click(context.message(Msg::Stop)).content(text::cancel()).into()
         } else {
@@ -434,11 +496,11 @@ impl Main {
         };
         let modes: Vec<String> = Mode::ALL.iter().map(|m| m.label().to_string()).collect();
         // Compressing keeps the format: nothing to choose then.
-        let formats: View = if m.mode == Mode::Convert {
+        let formats: View = if m.mode != Mode::Compress {
             ComboBox::new()
                 .min_width(130.0)
                 .is_enabled(!m.running && !labels.is_empty())
-                .placeholder_text(text::no_common())
+                .placeholder_text(if m.mode == Mode::Merge { text::no_merge() } else { text::no_common() })
                 .items_source(labels)
                 .selected_index(selected)
                 .on_selection_changed(context.callback(Msg::Target))
@@ -465,6 +527,8 @@ impl Main {
             foot.push(ProgressBar::new().maximum(total.max(1) as f64).value(done as f64).into());
         } else if m.approximate() {
             foot.push(TextBlock::new().text(text::approximate()).font_size(12.0).opacity(0.7).into());
+        } else if m.mode == Mode::Merge && !m.finished() {
+            foot.push(TextBlock::new().text(text::merge_hint()).font_size(12.0).opacity(0.7).into());
         }
         foot.push(bar.into());
         Grid::new()
@@ -472,7 +536,7 @@ impl Main {
             .row_spacing(12.0)
             .children((
                 top,
-                ScrollViewer::new().grid_row(1).content(StackPanel::new().spacing(4.0).keyed_children(rows)),
+                Border::new().grid_row(1).content(files),
                 StackPanel::new().grid_row(2).spacing(8.0).children(foot),
             ))
             .into()

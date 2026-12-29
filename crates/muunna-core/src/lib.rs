@@ -11,6 +11,7 @@ pub mod doc;
 pub mod external;
 pub mod format;
 pub mod image_conv;
+pub mod merge;
 pub mod pdf;
 pub mod sheet;
 mod pdf_word;
@@ -39,6 +40,9 @@ pub enum Error {
     NoTable,
     #[error("{0} is needed for this conversion and was not found")]
     MissingTool(&'static str),
+    /// One of the files to merge, by its place in the list.
+    #[error("{name}: {source}")]
+    InFile { at: usize, name: String, source: Box<Error> },
     #[error("cancelled")]
     Cancelled,
     #[error("{0}")]

@@ -617,6 +617,7 @@ pub fn menu(files: &[PathBuf]) -> Menu {
     Menu {
         formats: common_targets(&from).into_iter().map(|t| t.0).take(LONGEST).collect(),
         lighter: from.iter().all(|f| crate::compress::offered(*f)),
+        merge: from.len() > 1 && !crate::merge::targets(&from).is_empty(),
     }
 }
 
@@ -626,10 +627,12 @@ pub struct Menu {
     pub formats: Vec<Format>,
     /// Whether the files can be made lighter.
     pub lighter: bool,
+    /// Whether they can become one file.
+    pub merge: bool,
 }
 
 impl Menu {
     pub fn is_empty(&self) -> bool {
-        self.formats.is_empty() && !self.lighter
+        self.formats.is_empty() && !self.lighter && !self.merge
     }
 }

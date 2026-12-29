@@ -60,6 +60,31 @@ define_class!(
         fn rows(&self, _: &NSTableView) -> isize {
             self.ivars().model.borrow().items.len() as isize
         }
+
+        #[unsafe(method_id(tableView:pasteboardWriterForRow:))]
+        fn dragged(&self, _: &NSTableView, row: isize) -> Option<Retained<ProtocolObject<dyn NSPasteboardWriting>>> {
+            let m = self.ivars().model.borrow();
+            (m.mode == Mode::Merge && !m.running).then(|| {
+                let item = NSPasteboardItem::new();
+                item.setString_forType(&ns(&row.to_string()), &ns(ROW));
+                ProtocolObject::from_retained(item)
+            })
+        }
+
+        #[unsafe(method(tableView:validateDrop:proposedRow:proposedDropOperation:))]
+        fn over(&self, table: &NSTableView, info: &ProtocolObject<dyn NSDraggingInfo>, row: isize, _: NSTableViewDropOperation) -> NSDragOperation {
+            if info.draggingPasteboard().stringForType(&ns(ROW)).is_none() {
+                return NSDragOperation::None;
+            }
+            // Between two files, never on one.
+            table.setDropRow_dropOperation(row, NSTableViewDropOperation::Above);
+            NSDragOperation::Move
+        }
+
+        #[unsafe(method(tableView:acceptDrop:row:dropOperation:))]
+        fn moved(&self, _: &NSTableView, info: &ProtocolObject<dyn NSDraggingInfo>, row: isize, _: NSTableViewDropOperation) -> bool {
+            self.drop_row(&info.draggingPasteboard(), row).is_some()
+        }
     }
 
     unsafe impl NSControlTextEditingDelegate for Window {}
@@ -129,6 +154,16 @@ define_class!(
             }
         }
 
+        #[unsafe(method(rowUp:))]
+        fn row_up(&self, sender: &NSButton) {
+            self.shift(sender.tag(), -1);
+        }
+
+        #[unsafe(method(rowDown:))]
+        fn row_down(&self, sender: &NSButton) {
+            self.shift(sender.tag(), 1);
+        }
+
         #[unsafe(method(modeChosen:))]
         fn mode_chosen(&self, sender: &NSPopUpButton) {
             if let Some(m) = usize::try_from(sender.indexOfSelectedItem()).ok().and_then(|i| Mode::ALL.get(i)) {
@@ -169,27 +204,26 @@ define_class!(
                 m.stop();
                 return;
             }
-            let waiting: Arc<Mutex<Vec<Event>>> = Arc::default();
-            let address = MainThreadPointer(self as *const Window);
-            m.start(move |e| {
-                let mut w = waiting.lock().unwrap_or_else(|e| e.into_inner());
-                w.push(e);
-                // One redraw takes everything that arrived since the last one.
-                if w.len() == 1 {
-                    let waiting = waiting.clone();
-                    let address = address;
-                    dispatch2::DispatchQueue::main().exec_async(move || {
-                        let list = std::mem::take(&mut *waiting.lock().unwrap_or_else(|e| e.into_inner()));
-                        // SAFETY: the window object lives as long as the app, and this is the main thread.
-                        unsafe { address.get() }.apply(list);
-                    });
+            if m.mode == Mode::Merge {
+                let name = m.merged_name();
+                drop(m);
+                // The dialog lets the window redraw: the model must be free.
+                if let Some(out) = name.and_then(|n| self.save_panel(&n)) {
+                    let report = self.reporter();
+                    self.ivars().model.borrow_mut().merge(out, report);
                 }
-            });
+                self.refresh();
+                return;
+            }
+            m.start(self.reporter());
             drop(m);
             self.refresh();
         }
     }
 );
+
+/// Kind of what is dragged inside the list: the place of a file.
+const ROW: &str = "io.github.louqman-ets.muunna.row";
 
 #[derive(Clone, Copy)]
 struct MainThreadPointer(*const Window);
@@ -359,7 +393,50 @@ impl Window {
         self.refresh();
     }
 
-    pub fn set_mode(&self, mode: Mode) {
+    /// Brings news of the work back to the window, from any thread.
+    fn reporter(&self) -> impl Fn(Event) + Send + Sync + 'static {
+        let waiting: Arc<Mutex<Vec<Event>>> = Arc::default();
+        let address = MainThreadPointer(self as *const Window);
+        move |e: Event| {
+            let mut w = waiting.lock().unwrap_or_else(|e| e.into_inner());
+            w.push(e);
+            // One redraw takes everything that arrived since the last one.
+            if w.len() == 1 {
+                let waiting = waiting.clone();
+                let address = address;
+                dispatch2::DispatchQueue::main().exec_async(move || {
+                    let list = std::mem::take(&mut *waiting.lock().unwrap_or_else(|e| e.into_inner()));
+                    // SAFETY: the window object lives as long as the app, and this is the main thread.
+                    unsafe { address.get() }.apply(list);
+                });
+            }
+        }
+    }
+
+    fn drop_row(&self, board: &NSPasteboard, row: isize) -> Option<()> {
+        let from: usize = board.stringForType(&ns(ROW))?.to_string().parse().ok()?;
+        let to = usize::try_from(row).ok()?;
+        // The place counts the file that is about to leave.
+        self.ivars().model.borrow_mut().place(from, if to > from { to - 1 } else { to });
+        self.refresh();
+        Some(())
+    }
+
+    fn shift(&self, row: isize, by: isize) {
+        let id = usize::try_from(row).ok().and_then(|r| self.ivars().model.borrow().items.get(r).map(|i| i.id));
+        if let Some(id) = id {
+            self.ivars().model.borrow_mut().shift(id, by);
+            self.refresh();
+        }
+    }
+
+    /// Files from the Finder menu, with what was chosen there.
+    pub fn receive(&self, files: Vec<PathBuf>, mode: Mode) {
+        self.ivars().model.borrow_mut().receive(files, Some(mode));
+        self.refresh();
+    }
+
+    fn set_mode(&self, mode: Mode) {
         self.ivars().model.borrow_mut().set_mode(mode);
         self.refresh();
     }
@@ -463,6 +540,7 @@ impl Window {
             }
             table.addTableColumn(&c);
         }
+        table.registerForDraggedTypes(&NSArray::from_retained_slice(&[ns(ROW)]));
         table.setHeaderView(None);
         table.setRowHeight(44.0);
         table.setStyle(NSTableViewStyle::Inset);
@@ -528,7 +606,9 @@ impl Window {
         v.modes.selectItemAtIndex(Mode::ALL.iter().position(|o| *o == m.mode).unwrap_or(0) as isize);
         v.modes.setEnabled(!m.running);
         // Compressing keeps the format: nothing to choose then.
-        v.formats.setHidden(m.mode != Mode::Convert);
+        v.formats.setHidden(m.mode == Mode::Compress);
+        // Asked with the name when files are merged.
+        v.folder.setHidden(m.mode == Mode::Merge);
         v.formats.removeAllItems();
         for c in &m.choices {
             v.formats.addItemWithTitle(&ns(text::format(c.0)));
@@ -536,7 +616,7 @@ impl Window {
         if let Some(i) = m.choices.iter().position(|c| Some(c.0) == m.target) {
             v.formats.selectItemAtIndex(i as isize);
         } else {
-            v.formats.addItemWithTitle(&ns(text::no_common()));
+            v.formats.addItemWithTitle(&ns(if m.mode == Mode::Merge { text::no_merge() } else { text::no_common() }));
         }
         v.formats.setEnabled(!m.running && m.target.is_some());
 
@@ -553,8 +633,9 @@ impl Window {
         v.bar.setHidden(!m.running);
         v.bar.setMaxValue(total.max(1) as f64);
         v.bar.setDoubleValue(done as f64);
-        v.hint.setHidden(m.running || !m.approximate());
-        v.hint.setStringValue(&ns(text::approximate()));
+        let order = m.mode == Mode::Merge && !m.finished();
+        v.hint.setHidden(m.running || !(m.approximate() || order));
+        v.hint.setStringValue(&ns(if order { text::merge_hint() } else { text::approximate() }));
         v.act.setTitle(&ns(if m.running { text::cancel() } else { m.mode.verb() }));
         v.act.setEnabled(m.running || m.can_start());
         let state = update::state();
@@ -577,17 +658,18 @@ impl Window {
         let m = self.ivars().model.borrow();
         let item = m.items.get(usize::try_from(row).ok()?)?;
         let action = column.is_some_and(|c| c.identifier().to_string() == "action");
-        Some(if action { self.action_cell(item, row, m.running) } else { self.file_cell(item) })
+        let merge = m.mode == Mode::Merge;
+        Some(if action { self.action_cell(item, row, m.running, merge.then_some(m.items.len())) } else { self.file_cell(item, merge.then_some(row + 1)) })
     }
 
-    fn file_cell(&self, item: &Item) -> Retained<NSView> {
+    fn file_cell(&self, item: &Item, number: Option<isize>) -> Retained<NSView> {
         let mtm = self.mtm();
         let icon = NSImageView::new(mtm);
         icon.setImage(Some(&NSWorkspace::sharedWorkspace().iconForFile(&ns(&item.path.to_string_lossy()))));
         for a in [icon.widthAnchor(), icon.heightAnchor()] {
             a.constraintEqualToConstant(28.0).setActive(true);
         }
-        let name = label(&item.name(), mtm);
+        let name = label(&number.map_or(item.name(), |n| format!("{n}. {}", item.name())), mtm);
         let note = label(&item.note(), mtm);
         small(&note);
         if matches!(item.status, Status::Failed(_)) {
@@ -599,7 +681,8 @@ impl Window {
         Retained::into_super(row)
     }
 
-    fn action_cell(&self, item: &Item, row: isize, running: bool) -> Retained<NSView> {
+    /// `merge` is the number of files when their order matters.
+    fn action_cell(&self, item: &Item, row: isize, running: bool, merge: Option<usize>) -> Retained<NSView> {
         let mtm = self.mtm();
         let inner: Retained<NSView> = match item.status {
             Status::Running => {
@@ -618,16 +701,43 @@ impl Window {
             }
             _ if running => NSView::new(mtm),
             _ => {
-                let b = self.button("", sel!(rowAction:));
-                b.setImage(NSImage::imageWithSystemSymbolName_accessibilityDescription(&ns("xmark.circle.fill"), Some(&ns(text::clear()))).as_deref());
-                b.setBordered(false);
-                b.setContentTintColor(Some(&NSColor::tertiaryLabelColor()));
-                b.setTag(row);
-                Retained::into_super(Retained::into_super(b))
+                let small = |symbol: &str, name: &str, action| {
+                    let b = self.button("", action);
+                    b.setImage(NSImage::imageWithSystemSymbolName_accessibilityDescription(&ns(symbol), Some(&ns(name))).as_deref());
+                    b.setBordered(false);
+                    b.setContentTintColor(Some(&NSColor::tertiaryLabelColor()));
+                    b.setTag(row);
+                    b
+                };
+                let remove = small("xmark.circle.fill", text::remove(), sel!(rowAction:));
+                match merge {
+                    Some(n) => {
+                        let up = small("chevron.up", text::move_up(), sel!(rowUp:));
+                        let down = small("chevron.down", text::move_down(), sel!(rowDown:));
+                        up.setEnabled(row > 0);
+                        down.setEnabled(row + 1 < n as isize);
+                        for b in [&up, &down] {
+                            b.setContentTintColor(Some(&NSColor::secondaryLabelColor()));
+                        }
+                        Retained::into_super(stack(&[&up, &down, &remove], false, 8.0, mtm))
+                    }
+                    None => Retained::into_super(Retained::into_super(remove)),
+                }
             }
         };
         let s = stack(&[&NSView::new(mtm), &inner], false, 0.0, mtm);
         Retained::into_super(s)
+    }
+
+    fn save_panel(&self, name: &std::path::Path) -> Option<PathBuf> {
+        let p = NSSavePanel::savePanel(self.mtm());
+        p.setNameFieldStringValue(&ns(&name.file_name()?.to_string_lossy()));
+        p.setDirectoryURL(name.parent().map(|d| NSURL::fileURLWithPath(&ns(&d.to_string_lossy()))).as_deref());
+        p.setCanCreateDirectories(true);
+        if p.runModal() != NSModalResponseOK {
+            return None;
+        }
+        Some(PathBuf::from(p.URL()?.path()?.to_string()))
     }
 
     fn open_panel(&self, folder: bool) -> Vec<PathBuf> {
