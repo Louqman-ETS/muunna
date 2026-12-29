@@ -56,3 +56,25 @@ fn mixed_batch_reports_each_input_and_every_actual_path() {
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn what_was_lost_is_told_and_only_then() {
+    let dir = std::env::temp_dir().join(format!("muunna-lost-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    fs::write(dir.join("page.svg"), r#"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="280"><path d="M20 20h160v240z"/></svg>"#).unwrap();
+    fs::write(dir.join("words.txt"), "Words").unwrap();
+    let run = |args: &[&str]| Command::new(env!("CARGO_BIN_EXE_muunna")).current_dir(&dir).args(args).output().unwrap();
+    assert!(run(&["page.svg", "words.txt", "--to", "pdf"]).status.success());
+    let mut lines = records(&run(&["--jsonl", "page.pdf", "words.pdf", "--to", "docx"]).stdout);
+    lines.sort_by_key(|r| r["index"].as_u64().unwrap());
+    assert_eq!(lines[0]["lost"], serde_json::json!({"charts": 0, "equations": 0, "scan": true}));
+    assert!(lines[1].get("lost").is_none(), "{}", lines[1]);
+    let told = |file: &str| {
+        let r = run(&[file, "--to", "docx"]);
+        assert!(r.status.success());
+        String::from_utf8(r.stderr).unwrap()
+    };
+    assert_eq!(told("page.pdf").trim(), "page.pdf: this PDF is a scan: its text cannot be edited");
+    assert_eq!(told("words.pdf"), "");
+    fs::remove_dir_all(dir).unwrap();
+}

@@ -134,12 +134,21 @@ fn run() -> Result<bool, String> {
         };
         let job = Job { input: input.clone(), output: out, to, options };
         match convert(&job, &cancel) {
-            Ok(r) if jsonl => emit(json!({
-                "version": 1, "index": index, "input": input, "status": "ok", "files": r.files
-            }))?,
+            Ok(r) if jsonl => {
+                let mut record = json!({
+                    "version": 1, "index": index, "input": input, "status": "ok", "files": r.files
+                });
+                if !r.lost.is_empty() {
+                    record["lost"] = json!({"charts": r.lost.charts, "equations": r.lost.equations, "scan": r.lost.scan});
+                }
+                emit(record)?;
+            }
             Ok(r) => {
                 let more = if r.files.len() > 1 { format!(" and {} more", r.files.len() - 1) } else { String::new() };
                 println!("{} -> {}{more} ({:.0?})", input.display(), r.files[0].display(), start.elapsed());
+                if !r.lost.is_empty() {
+                    eprintln!("{}: {}", input.display(), r.lost);
+                }
             }
             Err(e) => {
                 ok.store(false, Ordering::Relaxed);
