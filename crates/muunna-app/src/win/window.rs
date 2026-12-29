@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use windows::UI::ViewManagement::UISettings;
 use windows_reactor::*;
 
 #[derive(Clone)]
@@ -45,12 +46,21 @@ struct Main {
     right_click: bool,
     bell: Bell,
     icon: Option<String>,
+    /// Of the window when it opens.
+    width: f64,
     events: Option<Events>,
     update: State,
     trouble: Option<Trouble>,
     /// The page of the updates is shown, and GitHub is being asked.
     updates: bool,
     asking: bool,
+}
+
+/// Just wide enough for the bar at the bottom, whose words grow with the text size of Windows (1 to 2.25):
+/// Windows may open a wider one partly outside of a small screen.
+fn first_width() -> f64 {
+    let text = UISettings::new().and_then(|s| s.TextScaleFactor()).unwrap_or(1.0);
+    450.0 + 150.0 * text.clamp(1.0, 2.25)
 }
 
 /// Rows drawn at most.
@@ -120,6 +130,7 @@ impl Component for Main {
             right_click,
             bell,
             icon,
+            width: first_width(),
             events: None,
             update: update::state(),
             trouble: None,
@@ -241,7 +252,7 @@ impl Component for Main {
     }
 
     fn view(&self, _: &(), context: &mut ViewContext<Self>) -> View {
-        let mut visuals = WindowVisuals::new().backdrop(SystemBackdrop::Mica).client_size(560.0, 520.0);
+        let mut visuals = WindowVisuals::new().backdrop(SystemBackdrop::Mica).client_size(self.width, 520.0);
         if let Some(icon) = &self.icon {
             visuals = visuals.icon(icon.as_str());
         }
@@ -478,11 +489,17 @@ impl Main {
             // Asked with the name, when the file is made.
             Border::new().into()
         } else {
-            DropDownButton::new().is_enabled(!m.running).content(m.folder_name()).menu(Menu::new(
-            [MenuItem::item("beside", text::beside()), MenuItem::item("folder", text::choose_folder())],
-            context.callback(|k: Key| if k == Key::from("folder") { Msg::PickFolder } else { Msg::Beside }),
-            ))
-            .into()
+            let name = m.folder_name();
+            let whole = m.folder.as_ref().map_or_else(|| name.clone(), |f| f.display().to_string());
+            DropDownButton::new()
+                .is_enabled(!m.running)
+                .automation_name(&name)
+                .content(TextBlock::new().text(name).text_trimming(TextTrimming::CharacterEllipsis))
+                .menu(Menu::new(
+                    [MenuItem::item("beside", text::beside()), MenuItem::item("folder", text::choose_folder())],
+                    context.callback(|k: Key| if k == Key::from("folder") { Msg::PickFolder } else { Msg::Beside }),
+                ))
+                .tooltip(whole)
         };
         let act: View = if m.running {
             Button::new().on_click(context.message(Msg::Stop)).content(text::cancel()).into()
@@ -508,8 +525,8 @@ impl Main {
         } else {
             Border::new().into()
         };
-        let bar = Grid::new()
-            .columns([GridLength::Auto, GridLength::Auto, GridLength::Auto, GridLength::STAR, GridLength::Auto])
+        let choices = Grid::new()
+            .columns([GridLength::Auto, GridLength::Auto, GridLength::STAR])
             .column_spacing(8.0)
             .children((
                 ComboBox::new()
@@ -519,8 +536,12 @@ impl Main {
                     .on_selection_changed(context.callback(Msg::Mode)),
                 Border::new().grid_column(1).content(formats),
                 Border::new().grid_column(2).content(folder),
-                Border::new().grid_column(4).content(act),
             ));
+        // The button takes its room first: whatever the words beside it, it is never cut off.
+        let bar = Grid::new()
+            .columns([GridLength::STAR, GridLength::Auto])
+            .column_spacing(8.0)
+            .children((choices, Border::new().grid_column(1).content(act)));
         let (done, total) = m.progress();
         let mut foot: Vec<View> = Vec::new();
         if m.running {
