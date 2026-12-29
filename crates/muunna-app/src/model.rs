@@ -1,7 +1,8 @@
 //! State of the window, without any drawing.
 
+use crate::ffmpeg::{Setup, Trouble};
 use muunna_core::compress::{self, Compressed};
-use muunna_core::{Error, Fidelity, Format, Job, Kind, Options, common_targets, convert, default_output, merge};
+use muunna_core::{Error, Fidelity, Format, Job, Kind, Options, common_targets, convert, default_output, external, merge};
 use rayon::prelude::*;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -57,6 +58,8 @@ pub enum Status {
     /// Read, and waiting for the others to be merged.
     Ready,
     Skipped,
+    /// Nothing else on this computer can do it: tried again once FFmpeg is there.
+    NeedsFfmpeg,
     Failed(String),
 }
 
@@ -90,6 +93,7 @@ impl Item {
             Status::Already => crate::text::already().into(),
             Status::Ready => crate::text::read().into(),
             Status::Skipped => crate::text::skipped().into(),
+            Status::NeedsFfmpeg => crate::text::explain(&Error::MissingTool("FFmpeg")),
             Status::Failed(e) => e.clone(),
         }
     }
@@ -123,6 +127,9 @@ pub struct Model {
     /// `None` puts each result next to its original.
     pub folder: Option<PathBuf>,
     pub running: bool,
+    /// The installation of FFmpeg, which goes on beside the rest.
+    pub setup: Setup,
+    setup_cancel: Arc<AtomicBool>,
     cancel: Arc<AtomicBool>,
     next: u64,
     pending: Vec<PathBuf>,
@@ -263,6 +270,73 @@ impl Model {
         }
     }
 
+    /// Whether nothing but FFmpeg can do what is wanted from this file.
+    fn wants_ffmpeg(&self, i: &Item) -> bool {
+        match (&i.status, i.format) {
+            (Status::NeedsFfmpeg, _) => true,
+            (Status::Waiting, Some(f)) => match self.mode {
+                Mode::Convert => matches!(f.kind(), Kind::Audio | Kind::Video),
+                Mode::Compress => compress::result(f).is_some() && !compress::offered(f),
+                Mode::Merge => false,
+            },
+            _ => false,
+        }
+    }
+
+    /// Place of the first file that needs FFmpeg, when it is missing: the explanation goes there.
+    pub fn ffmpeg_row(&self) -> Option<usize> {
+        if external::ffmpeg().is_some() {
+            return None;
+        }
+        self.items.iter().position(|i| self.wants_ffmpeg(i))
+    }
+
+    /// Under the name of a file in the list.
+    pub fn note(&self, i: &Item) -> String {
+        if i.status == Status::Waiting && self.wants_ffmpeg(i) && external::ffmpeg().is_none() {
+            return format!("{} · {}", i.note(), crate::text::needs_ffmpeg());
+        }
+        i.note()
+    }
+
+    /// The user wants FFmpeg installed. Gives what `ffmpeg::install` watches, unless it is at work already.
+    pub fn begin_setup(&mut self) -> Option<Arc<AtomicBool>> {
+        if self.setup == Setup::Installing {
+            return None;
+        }
+        self.setup = Setup::Installing;
+        self.setup_cancel = Arc::default();
+        Some(self.setup_cancel.clone())
+    }
+
+    pub fn stop_setup(&self) {
+        self.setup_cancel.store(true, Ordering::Relaxed);
+    }
+
+    /// The files stay as they are, and those that waited for FFmpeg can go once it is there.
+    pub fn end_setup(&mut self, r: std::result::Result<(), Trouble>) {
+        self.setup = match r {
+            Ok(()) => {
+                self.items.iter_mut().filter(|i| i.status == Status::NeedsFfmpeg).for_each(|i| i.status = Status::Waiting);
+                self.refresh();
+                Setup::Offered
+            }
+            Err(t) => Setup::Failed(t),
+        };
+    }
+
+    /// Installed meanwhile without a word, it opens formats that were not there before.
+    pub fn catch_up(&mut self) {
+        if !self.running && self.choices.is_empty() && !self.items.is_empty() {
+            self.refresh();
+        }
+    }
+
+    /// The user has installed it by hand, or says so.
+    pub fn look_for_ffmpeg(&mut self) {
+        self.end_setup(external::ffmpeg().map(drop).ok_or(Trouble::NotFound));
+    }
+
     pub fn goal(&self) -> Option<Goal> {
         match self.mode {
             Mode::Convert => self.target.map(Goal::To),
@@ -307,7 +381,7 @@ impl Model {
 
     pub fn summary(&self) -> String {
         let done = self.items.iter().filter(|i| i.result().is_some()).count();
-        let failed = self.items.iter().filter(|i| matches!(i.status, Status::Failed(_))).count();
+        let failed = self.items.iter().filter(|i| matches!(i.status, Status::Failed(_) | Status::NeedsFfmpeg)).count();
         if self.mode == Mode::Compress {
             let gained = self.items.iter().map(|i| if let Status::Lighter(_, b, a) = i.status { b.saturating_sub(a) } else { 0 }).sum();
             return crate::text::summary_lighter(done, gained, failed);
@@ -418,6 +492,7 @@ fn run_one(path: &Path, goal: Goal, folder: Option<&Path>, cancel: &AtomicBool) 
             convert(&job, cancel).map(|o| Status::Done(o.files))
         }
         Goal::Lighter => match Format::detect(path).filter(|f| compress::offered(*f)) {
+            None if Format::detect(path).and_then(compress::result).is_some() => return Status::NeedsFfmpeg,
             None => return Status::Failed(crate::text::not_lighter().into()),
             Some(from) => compress::compress(path, &compress::output(path, from, crate::text::lighter_suffix(), folder), cancel).map(|r| match r {
                 Compressed::Lighter { file, before, after } => Status::Lighter(file, before, after),
@@ -425,7 +500,10 @@ fn run_one(path: &Path, goal: Goal, folder: Option<&Path>, cancel: &AtomicBool) 
             }),
         },
     };
-    made.unwrap_or_else(|e| Status::Failed(crate::text::explain(&e)))
+    made.unwrap_or_else(|e| match e {
+        Error::MissingTool("FFmpeg") => Status::NeedsFfmpeg,
+        e => Status::Failed(crate::text::explain(&e)),
+    })
 }
 
 /// Works without any window, for the right-click menu. Returns what there is to say, file by
@@ -437,7 +515,7 @@ pub fn quietly(files: &[PathBuf], goal: Goal) -> Option<(&'static str, Vec<(Path
         .filter(|f| !matches!(goal, Goal::To(to) if Format::detect(f) == Some(to)))
         .map(|f| (f.clone(), run_one(f, goal, None, &cancel)))
         .collect();
-    let failed = done.iter().any(|d| matches!(d.1, Status::Failed(_)));
+    let failed = done.iter().any(|d| matches!(d.1, Status::Failed(_) | Status::NeedsFfmpeg));
     let title = match (failed, goal) {
         (true, Goal::To(_)) => crate::text::failed_title(),
         (true, Goal::Lighter) => crate::text::lighter_failed_title(),
@@ -447,6 +525,7 @@ pub fn quietly(files: &[PathBuf], goal: Goal) -> Option<(&'static str, Vec<(Path
         .into_iter()
         .filter_map(|(f, s)| match s {
             Status::Failed(e) => Some((f, e)),
+            Status::NeedsFfmpeg => Some((f, crate::text::explain(&Error::MissingTool("FFmpeg")))),
             Status::Already => Some((f, crate::text::already().into())),
             _ => None,
         })
@@ -668,6 +747,39 @@ mod tests {
         run(&mut m);
         assert!(matches!(m.items[1].status, Status::Failed(_)) && m.items[0].status == Status::Waiting, "{:?}", m.items);
         assert!(m.can_start() && !d.join("whole (2).txt").exists());
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn files_wait_for_ffmpeg_and_go_once_it_is_there() {
+        let d = temp("ffmpeg");
+        for n in ["a.png", "film.webm", "film.mp4", "son.mp3"] {
+            std::fs::write(d.join(n), "").unwrap();
+        }
+        let mut m = Model::default();
+        m.add([d.join("a.png"), d.join("film.webm"), d.join("film.mp4"), d.join("son.mp3")]);
+        let wants = |m: &Model| m.items.iter().map(|i| m.wants_ffmpeg(i)).collect::<Vec<_>>();
+        assert_eq!(wants(&m), [false, true, true, true]);
+        m.set_mode(Mode::Merge);
+        assert_eq!(wants(&m), [false; 4]);
+        // Windows and macOS make an MP4 lighter by themselves, and nobody a WebM.
+        m.set_mode(Mode::Compress);
+        let alone = compress::offered(Format::Mp4);
+        assert_eq!(wants(&m), [false, false, !alone, false]);
+        m.items[2].status = Status::NeedsFfmpeg;
+        assert!(m.wants_ffmpeg(&m.items[2]));
+        // One installation at a time, which leaves the list as it was when it fails.
+        let before = m.items.clone();
+        let cancel = m.begin_setup().unwrap();
+        assert!(m.begin_setup().is_none() && m.setup == Setup::Installing);
+        m.stop_setup();
+        assert!(cancel.load(Ordering::Relaxed));
+        m.end_setup(Err(Trouble::Cancelled));
+        assert_eq!((&m.items, &m.setup), (&before, &Setup::Failed(Trouble::Cancelled)));
+        assert!(!m.begin_setup().unwrap().load(Ordering::Relaxed));
+        m.end_setup(Ok(()));
+        assert_eq!((&m.items[2].status, &m.setup), (&Status::Waiting, &Setup::Offered));
+        assert_eq!(m.ffmpeg_row().is_some(), external::ffmpeg().is_none() && !alone);
         std::fs::remove_dir_all(d).unwrap();
     }
 

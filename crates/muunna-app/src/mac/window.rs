@@ -1,6 +1,7 @@
 //! The window, made of standard AppKit controls: it follows the appearance, accent colour
 //! and accessibility settings of the Mac.
 
+use muunna_app::ffmpeg::{self, Action, Setup, Way};
 use muunna_app::model::{Event, Item, Mode, Model, Status};
 use muunna_app::text;
 use muunna_app::update::{self, State, Trouble};
@@ -10,7 +11,7 @@ use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_se
 use objc2_app_kit::*;
 use objc2_finder_sync::FIFinderSyncController;
 use objc2_foundation::*;
-use std::cell::{OnceCell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -43,6 +44,8 @@ struct Views {
 pub struct Ivars {
     model: RefCell<Model>,
     views: OnceCell<Views>,
+    /// The row that also explains FFmpeg.
+    tall: Cell<Option<isize>>,
 }
 
 define_class!(
@@ -96,6 +99,23 @@ define_class!(
         #[unsafe(method_id(tableView:viewForTableColumn:row:))]
         fn cell(&self, _: &NSTableView, column: Option<&NSTableColumn>, row: isize) -> Option<Retained<NSView>> {
             self.cell_at(column, row)
+        }
+
+        #[unsafe(method(tableView:heightOfRow:))]
+        fn height(&self, _: &NSTableView, row: isize) -> f64 {
+            if self.ivars().tall.get() == Some(row) { ROW_HEIGHT + self.setup_view().fittingSize().height + 10.0 } else { ROW_HEIGHT }
+        }
+
+        // The explanation takes more lines in a narrower window.
+        #[unsafe(method(tableViewColumnDidResize:))]
+        fn resized(&self, _: &NSNotification) {
+            // Also told while the window is being built.
+            let Some(table) = self.ivars().views.get().map(|v| &v.table) else { return };
+            if let Some(row) = self.ivars().tall.get().filter(|r| *r < table.numberOfRows()) {
+                let rows = NSIndexSet::indexSetWithIndex(row as usize);
+                table.noteHeightOfRowsWithIndexesChanged(&rows);
+                table.reloadDataForRowIndexes_columnIndexes(&rows, &NSIndexSet::indexSetWithIndex(0));
+            }
         }
 
         #[unsafe(method(tableView:shouldSelectRow:))]
@@ -152,6 +172,19 @@ define_class!(
                 }
                 None => {}
             }
+        }
+
+        #[unsafe(method(ffmpeg:))]
+        fn ffmpeg(&self, sender: &NSButton) {
+            let action = usize::try_from(sender.tag()).ok().and_then(|i| self.ivars().model.borrow().setup.actions().get(i).copied());
+            match action {
+                Some(Action::Install) => self.ask_setup(),
+                Some(Action::Stop) => self.ivars().model.borrow().stop_setup(),
+                Some(Action::LookAgain) => self.ivars().model.borrow_mut().look_for_ffmpeg(),
+                Some(Action::OpenPage) => self.open_ffmpeg_page(),
+                None => {}
+            }
+            self.refresh();
         }
 
         #[unsafe(method(rowUp:))]
@@ -221,6 +254,10 @@ define_class!(
         }
     }
 );
+
+const ROW_HEIGHT: f64 = 44.0;
+/// Of the icon of a file, and the room after it.
+const ICON: (f64, f64) = (28.0, 10.0);
 
 /// Kind of what is dragged inside the list: the place of a file.
 const ROW: &str = "io.github.louqman-ets.muunna.row";
@@ -322,7 +359,7 @@ fn pin(v: &NSView, to: &NSView, x: f64, top: f64, bottom: f64) {
 
 impl Window {
     pub fn new(mtm: MainThreadMarker) -> Retained<Self> {
-        let this = Self::alloc(mtm).set_ivars(Ivars { model: RefCell::new(Model::new()), views: OnceCell::new() });
+        let this = Self::alloc(mtm).set_ivars(Ivars { model: RefCell::new(Model::new()), views: OnceCell::new(), tall: Cell::new(None) });
         // SAFETY: the signature of `init` is right.
         let this: Retained<Self> = unsafe { msg_send![super(this), init] };
         let _ = this.ivars().views.set(this.build());
@@ -382,6 +419,41 @@ impl Window {
             }
             _ => {}
         }
+    }
+
+    /// Nothing is downloaded before the answer.
+    fn ask_setup(&self) {
+        let way = ffmpeg::way();
+        let a = NSAlert::new(self.mtm());
+        a.setMessageText(&ns(text::ffmpeg_title()));
+        a.setInformativeText(&ns(&text::ffmpeg_ask(way)));
+        a.addButtonWithTitle(&ns(if way == Way::Page { text::ffmpeg_page() } else { text::install() }));
+        a.addButtonWithTitle(&ns(text::cancel()));
+        if a.runModal() != NSAlertFirstButtonReturn {
+            return;
+        }
+        if way == Way::Page {
+            return self.open_ffmpeg_page();
+        }
+        let Some(cancel) = self.ivars().model.borrow_mut().begin_setup() else { return };
+        let address = MainThreadPointer(self as *const Window);
+        std::thread::spawn(move || {
+            let r = ffmpeg::install(&cancel);
+            dispatch2::DispatchQueue::main().exec_async(move || {
+                let address = address;
+                // SAFETY: the window object lives as long as the app, and this is the main thread.
+                let w = unsafe { address.get() };
+                w.ivars().model.borrow_mut().end_setup(r);
+                w.refresh();
+            });
+        });
+    }
+
+    fn open_ffmpeg_page(&self) {
+        if let Some(page) = NSURL::URLWithString(&ns(ffmpeg::PAGE)) {
+            NSWorkspace::sharedWorkspace().openURL(&page);
+        }
+        self.ivars().model.borrow_mut().setup = Setup::Page;
     }
 
     pub fn present(&self) {
@@ -542,7 +614,7 @@ impl Window {
         }
         table.registerForDraggedTypes(&NSArray::from_retained_slice(&[ns(ROW)]));
         table.setHeaderView(None);
-        table.setRowHeight(44.0);
+        table.setRowHeight(ROW_HEIGHT);
         table.setStyle(NSTableViewStyle::Inset);
         table.setUsesAlternatingRowBackgroundColors(false);
         table.setBackgroundColor(&NSColor::clearColor());
@@ -596,6 +668,7 @@ impl Window {
 
     fn refresh(&self) {
         let v = self.views();
+        self.ivars().model.borrow_mut().catch_up();
         let m = self.ivars().model.borrow();
         v.empty.setHidden(!m.items.is_empty());
         v.full.setHidden(m.items.is_empty());
@@ -648,6 +721,7 @@ impl Window {
             b.setHidden(act.is_none() || m.running);
             b.setTitle(&ns(&format!("{} {}", text::update_state(&state), act.unwrap_or_default())));
         }
+        self.ivars().tall.set(m.ffmpeg_row().map(|r| r as isize));
         // The table reads the model again, so it must be free.
         drop(m);
         v.table.sizeToFit();
@@ -659,40 +733,87 @@ impl Window {
         let item = m.items.get(usize::try_from(row).ok()?)?;
         let action = column.is_some_and(|c| c.identifier().to_string() == "action");
         let merge = m.mode == Mode::Merge;
-        Some(if action { self.action_cell(item, row, m.running, merge.then_some(m.items.len())) } else { self.file_cell(item, merge.then_some(row + 1)) })
+        let tall = self.ivars().tall.get() == Some(row);
+        let cell = if action { self.action_cell(item, row, m.running, merge.then_some(m.items.len())) } else { self.file_cell(item, &m.note(item), merge.then_some(row + 1)) };
+        if !tall {
+            return Some(Retained::into_super(cell));
+        }
+        cell.heightAnchor().constraintEqualToConstant(ROW_HEIGHT).setActive(true);
+        // What the row always shows stays at the top, above the explanation.
+        let all = if action { stack(&[&cell], true, 0.0, self.mtm()) } else { stack(&[&cell, &self.setup_view()], true, 0.0, self.mtm()) };
+        all.setAlignment(if action { NSLayoutAttribute::Trailing } else { NSLayoutAttribute::Leading });
+        Some(Retained::into_super(all))
     }
 
-    fn file_cell(&self, item: &Item, number: Option<isize>) -> Retained<NSView> {
+    /// What FFmpeg is and how to get it, under the first file that needs it.
+    fn setup_view(&self) -> Retained<NSStackView> {
+        let mtm = self.mtm();
+        let setup = self.ivars().model.borrow().setup.clone();
+        let column = self.views().table.tableColumns().firstObject().map_or(0.0, |c| c.width());
+        let left = ICON.0 + ICON.1;
+        let say = |s: &str| {
+            let l = NSTextField::wrappingLabelWithString(&ns(s), mtm);
+            small(&l);
+            l.setSelectable(false);
+            l.setPreferredMaxLayoutWidth((column - left).max(100.0));
+            l
+        };
+        let all = stack(&[&say(text::ffmpeg_what())], true, 6.0, mtm);
+        all.setAlignment(NSLayoutAttribute::Leading);
+        all.setEdgeInsets(NSEdgeInsets { top: 0.0, left, bottom: 0.0, right: 0.0 });
+        if let Some(s) = text::ffmpeg_setup(&setup) {
+            let line = say(&s);
+            if matches!(setup, Setup::Failed(_)) {
+                line.setTextColor(Some(&NSColor::systemRedColor()));
+            }
+            all.addArrangedSubview(&line);
+        }
+        let row = stack(&[], false, 8.0, mtm);
+        if setup == Setup::Installing {
+            row.addArrangedSubview(&self.spinner());
+        }
+        for (i, a) in setup.actions().iter().enumerate() {
+            let b = self.button(text::ffmpeg_action(*a), sel!(ffmpeg:));
+            b.setTag(i as isize);
+            b.setControlSize(NSControlSize::Small);
+            row.addArrangedSubview(&b);
+        }
+        all.addArrangedSubview(&row);
+        all
+    }
+
+    fn spinner(&self) -> Retained<NSProgressIndicator> {
+        let p = NSProgressIndicator::new(self.mtm());
+        p.setStyle(NSProgressIndicatorStyle::Spinning);
+        p.setControlSize(NSControlSize::Small);
+        // SAFETY: called on the main thread.
+        unsafe { p.startAnimation(None) };
+        p
+    }
+
+    fn file_cell(&self, item: &Item, note: &str, number: Option<isize>) -> Retained<NSStackView> {
         let mtm = self.mtm();
         let icon = NSImageView::new(mtm);
         icon.setImage(Some(&NSWorkspace::sharedWorkspace().iconForFile(&ns(&item.path.to_string_lossy()))));
         for a in [icon.widthAnchor(), icon.heightAnchor()] {
-            a.constraintEqualToConstant(28.0).setActive(true);
+            a.constraintEqualToConstant(ICON.0).setActive(true);
         }
         let name = label(&number.map_or(item.name(), |n| format!("{n}. {}", item.name())), mtm);
-        let note = label(&item.note(), mtm);
+        let note = label(note, mtm);
         small(&note);
-        if matches!(item.status, Status::Failed(_)) {
+        if matches!(item.status, Status::Failed(_) | Status::NeedsFfmpeg) {
             note.setTextColor(Some(&NSColor::systemRedColor()));
         }
         let words = stack(&[&name, &note], true, 1.0, mtm);
         words.setAlignment(NSLayoutAttribute::Leading);
-        let row = stack(&[&icon, &words], false, 10.0, mtm);
-        Retained::into_super(row)
+        stack(&[&icon, &words], false, ICON.1, mtm)
     }
 
     /// `merge` is the number of files when their order matters.
-    fn action_cell(&self, item: &Item, row: isize, running: bool, merge: Option<usize>) -> Retained<NSView> {
+    fn action_cell(&self, item: &Item, row: isize, running: bool, merge: Option<usize>) -> Retained<NSStackView> {
         let mtm = self.mtm();
         let inner: Retained<NSView> = match item.status {
-            Status::Running => {
-                let p = NSProgressIndicator::new(mtm);
-                p.setStyle(NSProgressIndicatorStyle::Spinning);
-                p.setControlSize(NSControlSize::Small);
-                // SAFETY: called on the main thread.
-                unsafe { p.startAnimation(None) };
-                Retained::into_super(p)
-            }
+            Status::Running => Retained::into_super(self.spinner()),
             Status::Done(_) | Status::Lighter(..) => {
                 let b = self.button(text::show_result(), sel!(rowAction:));
                 b.setTag(row);
@@ -725,8 +846,7 @@ impl Window {
                 }
             }
         };
-        let s = stack(&[&NSView::new(mtm), &inner], false, 0.0, mtm);
-        Retained::into_super(s)
+        stack(&[&NSView::new(mtm), &inner], false, 0.0, mtm)
     }
 
     fn save_panel(&self, name: &std::path::Path) -> Option<PathBuf> {

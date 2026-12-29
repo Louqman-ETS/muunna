@@ -27,6 +27,8 @@ We will answer your report, work on a fix with you and agree on when to make it 
 - **Archives** (`crates/muunna-core/src/archive.rs`): entries that escape their folder, and ways around the size limits.
 - **The original file**: any way to make a conversion change it or replace an existing file.
 - **Updates** (`crates/muunna-app/src/update`): flaws in the download, the SHA-256 check or the installation.
+- **Installation of FFmpeg** (`crates/muunna-app/src/ffmpeg.rs`): anything that runs another program than winget or
+  Homebrew, asks them for something else than FFmpeg, or starts without the user agreeing.
 - **System integration** (`crates/muunna-finder`, `crates/muunna-shell`, `crates/muunna-app`): the right-click menus and
   the way files are handed to an open window.
 - **Build and release** (`.github/workflows`, `packaging`): anything that exposes a secret or alters a published file.
@@ -37,6 +39,10 @@ A crash or a slow conversion without a security impact is a normal bug: open an 
 
 - **FFmpeg and LibreOffice are separate programs.** Muunna runs the copy already installed on the computer. Keep them up
   to date, and report their own flaws to their projects.
+- **winget and Homebrew install FFmpeg, not Muunna.** After a click and a confirmation, Muunna runs the one that is
+  already on the computer, without administrator rights: `Gyan.FFmpeg.Essentials` from the `winget` source, or the
+  `ffmpeg` formula. They choose the file and check its SHA-256. Muunna accepts no terms for you. Report a flaw in one
+  of these packages to its project.
 - **Some formats are read by the system.** HEIC and AVIF pictures and some videos go through macOS or Windows. Their fixes
   come with system updates and, on Windows, the Microsoft Store.
 - **Updates trust GitHub.** Muunna compares each download with the SHA-256 that GitHub gives. This finds a damaged file,
