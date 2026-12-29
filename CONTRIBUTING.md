@@ -23,6 +23,10 @@ Use a lowercase component name and a short imperative description.
 
 Use `Fixes #123` when the change resolves the issue or `Related #123` for partial work.
 
+## Releases
+
+Use the [release notes template](.github/RELEASE_TEMPLATE.md) when drafting notes. Publish the final notes from [packaging/RELEASE.md](packaging/RELEASE.md).
+
 ## Development
 
 - `cargo test -p muunna-core -p muunna-app` runs everywhere, Linux included.
