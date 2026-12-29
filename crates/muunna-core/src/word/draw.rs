@@ -15,7 +15,7 @@ use krilla::metadata::Metadata;
 use krilla::num::NormalizedF32;
 use krilla::outline::{Outline, OutlineNode};
 use krilla::page::PageSettings;
-use krilla::paint::{Fill, FillRule, LineCap, LinearGradient, SpreadMethod, Stop, Stroke, StrokeDash};
+use krilla::paint::{Fill, FillRule, LineCap, LinearGradient, RadialGradient, SpreadMethod, Stop, Stroke, StrokeDash};
 use krilla::surface::Surface;
 use krilla::text::{Font, GlyphId, KrillaGlyph, Tag};
 use std::sync::Arc;
@@ -145,6 +145,10 @@ fn opacity(a: f32) -> NormalizedF32 {
     NormalizedF32::new(a.clamp(0.0, 1.0)).unwrap_or(NormalizedF32::ONE)
 }
 
+fn steps(stops: &[(f32, Rgb, f32)]) -> Vec<Stop> {
+    stops.iter().map(|(at, c, a)| Stop { offset: opacity(*at), color: rgb::Color::new(c[0], c[1], c[2]).into(), opacity: opacity(*a) }).collect()
+}
+
 fn paint(p: &Paint, x: f32, y: f32, w: f32, h: f32) -> Option<Fill> {
     match p {
         Paint::Flat(c, a) => fill(*c).map(|f| Fill { opacity: opacity(*a), ..f }),
@@ -161,7 +165,25 @@ fn paint(p: &Paint, x: f32, y: f32, w: f32, h: f32) -> Option<Fill> {
                 y2: cy + dy * half,
                 transform: Transform::identity(),
                 spread_method: SpreadMethod::Pad,
-                stops: stops.iter().map(|(at, c, a)| Stop { offset: opacity(*at), color: rgb::Color::new(c[0], c[1], c[2]).into(), opacity: opacity(*a) }).collect(),
+                stops: steps(stops),
+                anti_alias: false,
+            };
+            Some(Fill { paint: g.into(), ..Default::default() })
+        }
+        Paint::Round((cx, cy), stops) => {
+            // The last circle reaches the farthest corner.
+            let (rx, ry) = (w * cx.max(1.0 - cx), h * cy.max(1.0 - cy));
+            let (cx, cy) = (x + w * cx, y + h * cy);
+            let g = RadialGradient {
+                fx: cx,
+                fy: cy,
+                fr: 0.0,
+                cx,
+                cy,
+                cr: (rx * rx + ry * ry).sqrt().max(0.01),
+                transform: Transform::identity(),
+                spread_method: SpreadMethod::Pad,
+                stops: steps(stops),
                 anti_alias: false,
             };
             Some(Fill { paint: g.into(), ..Default::default() })
@@ -210,6 +232,22 @@ impl Pen<'_> {
                     self.op(s, o, page, 0.0, 0.0);
                 }
                 s.pop();
+            }
+            Op::Within { ops, x, y, clip, mirror, opacity: o } => {
+                s.push_transform(&Transform::from_translate(x + dx, y + dy));
+                let seen = clip.as_ref().and_then(|(c, a, b)| path(c, *a, *b));
+                if let Some(p) = &seen {
+                    s.push_clip_path(p, &FillRule::NonZero);
+                }
+                let side = |m: bool| if m { -1.0 } else { 1.0 };
+                s.push_transform(&Transform::from_row(side(mirror.0), 0.0, 0.0, side(mirror.1), 0.0, 0.0));
+                s.push_opacity(opacity(*o));
+                for o in ops.iter().filter(|o| !matches!(o, Op::Link { .. } | Op::Heading { .. })) {
+                    self.op(s, o, page, 0.0, 0.0);
+                }
+                for _ in 0..3 + usize::from(seen.is_some()) {
+                    s.pop();
+                }
             }
             Op::Rect { x, y, w, h, color } => {
                 if let Some(p) = rect(x + dx, y + dy, *w, *h) {

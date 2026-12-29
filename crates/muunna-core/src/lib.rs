@@ -15,6 +15,7 @@ pub mod merge;
 pub mod pdf;
 pub mod sheet;
 mod pdf_word;
+mod slides;
 mod word;
 
 pub use convert::{Job, Menu, Options, Outcome, common_targets, convert, default_output, menu, targets};

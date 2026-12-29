@@ -1,7 +1,7 @@
 //! Which conversions exist, and how each one runs.
 
 use crate::doc::*;
-use crate::{Error, Fidelity, Format, Kind, Result, archive, data, external, image_conv, pdf, pdf_word, sheet, word};
+use crate::{Error, Fidelity, Format, Kind, Result, archive, data, external, image_conv, pdf, pdf_word, sheet, slides, word};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -387,7 +387,7 @@ fn convert_inner(job: &Job, cancel: &AtomicBool) -> Result<Outcome> {
                 std::fs::read(&job.input)?
             } else if let Some(b) = office_pdf(job, from, &stop)? {
                 b
-            } else if let Some(b) = word_pdf(job, from) {
+            } else if let Some(b) = page_pdf(job, from) {
                 b
             } else {
                 pdf_write::write(&read_document(job, from, &stop)?)?
@@ -402,7 +402,7 @@ fn convert_inner(job: &Job, cancel: &AtomicBool) -> Result<Outcome> {
                 return one(b);
             }
             if to == Format::Pdf
-                && let Some(b) = word_pdf(job, from)
+                && let Some(b) = page_pdf(job, from)
             {
                 return one(b);
             }
@@ -441,12 +441,14 @@ fn office_pdf(job: &Job, from: Format, stop: &dyn Fn() -> bool) -> Result<Option
     external::office(&job.input, Format::Pdf, stop).map(Some)
 }
 
-/// Word files keep their pages as they are; a file too unusual for that takes the common path.
-fn word_pdf(job: &Job, from: Format) -> Option<Vec<u8>> {
-    if from != Format::Docx {
-        return None;
-    }
-    word::to_pdf(std::fs::read(&job.input).ok()?).ok()
+/// Word files keep their pages and presentations their slides; a file too unusual for that takes the common path.
+fn page_pdf(job: &Job, from: Format) -> Option<Vec<u8>> {
+    let make = match from {
+        Format::Docx => word::to_pdf,
+        Format::Pptx => slides::to_pdf,
+        _ => return None,
+    };
+    make(std::fs::read(&job.input).ok()?).ok()
 }
 
 fn read_document(job: &Job, from: Format, stop: &(dyn Fn() -> bool + Sync)) -> Result<Document> {

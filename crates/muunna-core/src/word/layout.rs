@@ -19,6 +19,8 @@ pub enum Op {
     Shape { outline: Rc<Outline>, x: f32, y: f32, w: f32, h: f32, fill: Option<Rc<Paint>>, line: Option<Border>, heads: (bool, bool) },
     /// The same around a point, turned by some degrees.
     Turn { ops: Rc<Vec<Op>>, x: f32, y: f32, angle: f32 },
+    /// The same around a point, seen through an outline placed from there, mirrored or faded.
+    Within { ops: Rc<Vec<Op>>, x: f32, y: f32, clip: Option<(Rc<Outline>, f32, f32)>, mirror: (bool, bool), opacity: f32 },
     Link { x: f32, y: f32, w: f32, h: f32, url: Rc<str> },
     Heading { y: f32, level: u8, text: String },
     /// A group of operations with its own place.
@@ -216,19 +218,7 @@ pub struct Flow<'e, 'd> {
 const FAR: f32 = 1.0e7;
 
 pub fn run(doc: &Doc) -> Result<(Vec<Page>, Fonts)> {
-    let mut eng = Engine {
-        doc,
-        fonts: Fonts::default(),
-        prepared: HashMap::new(),
-        heights: HashMap::new(),
-        page: 1,
-        page_format: "decimal".into(),
-        count: 1,
-        uses_count: false,
-        notes: HashMap::new(),
-        endnotes: Vec::new(),
-        depth: 0,
-    };
+    let mut eng = Engine::new(doc);
     let mut pages = Flow::body(&mut eng);
     if eng.uses_count && pages.len() as u32 != eng.count {
         eng.count = pages.len() as u32;
@@ -257,7 +247,7 @@ pub fn moved(op: &Op, dx: f32, dy: f32) -> Op {
             t.x += dx;
             t.y += dy;
         }
-        Op::Rect { x, y, .. } | Op::Image { x, y, .. } | Op::Shape { x, y, .. } | Op::Turn { x, y, .. } | Op::Link { x, y, .. } | Op::Group(_, x, y) => {
+        Op::Rect { x, y, .. } | Op::Image { x, y, .. } | Op::Shape { x, y, .. } | Op::Turn { x, y, .. } | Op::Within { x, y, .. } | Op::Link { x, y, .. } | Op::Group(_, x, y) => {
             *x += dx;
             *y += dy;
         }
@@ -284,6 +274,22 @@ fn sticks(c: char) -> bool {
 }
 
 impl<'d> Engine<'d> {
+    pub fn new(doc: &'d Doc) -> Self {
+        Engine {
+            doc,
+            fonts: Fonts::default(),
+            prepared: HashMap::new(),
+            heights: HashMap::new(),
+            page: 1,
+            page_format: "decimal".into(),
+            count: 1,
+            uses_count: false,
+            notes: HashMap::new(),
+            endnotes: Vec::new(),
+            depth: 0,
+        }
+    }
+
     fn prepare(&mut self, p: &'d Para) -> Rc<Prepared<'d>> {
         if let Some(r) = self.prepared.get(&(p as *const Para)) {
             return r.clone();
@@ -673,6 +679,8 @@ impl<'d> Engine<'d> {
         let (mut up, mut down) = (0.0f32, 0.0f32);
         // Only the text counts in a multiple of the line, not the pictures.
         let mut text = (0.0f32, 0.0f32);
+        let slide = matches!(p.fmt.line, Line::Slide(_));
+        let even = |(up, down): (f32, f32), size: f32| if slide && up + down > 0.0 { (up * 1.2 * size / (up + down), down * 1.2 * size / (up + down)) } else { (up, down) };
         for (i, _, _) in &l.parts {
             let pc = &prep.pieces[*i];
             let (a, d) = match &pc.kind {
@@ -682,7 +690,8 @@ impl<'d> Engine<'d> {
                     let k = &self.fonts.faces[pc.face];
                     // Raised signs keep the room of the normal size.
                     let z = if pc.fmt.sup || pc.fmt.sub { pc.fmt.size } else { pc.size };
-                    (k.up * z + pc.fmt.raise, k.down * z - pc.fmt.raise)
+                    let (a, d) = even((k.up * z, k.down * z), z);
+                    (a + pc.fmt.raise, d - pc.fmt.raise)
                 }
             };
             up = up.max(a);
@@ -693,9 +702,10 @@ impl<'d> Engine<'d> {
         }
         // The mark only counts when it stands alone.
         if up + down <= 0.0 {
-            up = up.max(prep.mark.0);
-            down = down.max(prep.mark.1);
-            text = (text.0.max(prep.mark.0), text.1.max(prep.mark.1));
+            let mark = even(prep.mark, p.mark.size);
+            up = up.max(mark.0);
+            down = down.max(mark.1);
+            text = (text.0.max(mark.0), text.1.max(mark.1));
         }
         let h = up + down;
         let size = text.0 + text.1;
@@ -704,6 +714,7 @@ impl<'d> Engine<'d> {
             Line::Auto(m) => (up - size * (1.0 - m), h - size * (1.0 - m)),
             Line::AtLeast(v) => (up + (v - h).max(0.0), h.max(v)),
             Line::Exactly(v) => (v * 0.8, v),
+            Line::Slide(m) => (up + size * (m - 1.0), h + size * (m - 1.0)),
         }
     }
 

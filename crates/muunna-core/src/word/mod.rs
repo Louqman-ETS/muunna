@@ -4,13 +4,13 @@
 //! (spacing, tabs, columns, tables, headers, floating pictures) and lays the text out with the rules
 //! of Word, so that lines and pages break at the same places.
 
-mod draw;
+pub(crate) mod draw;
 pub(crate) mod fonts;
-mod geometry;
-mod layout;
-mod model;
-mod number;
-mod read;
+pub(crate) mod geometry;
+pub(crate) mod layout;
+pub(crate) mod model;
+pub(crate) mod number;
+pub(crate) mod read;
 mod table;
 
 use crate::Result;
