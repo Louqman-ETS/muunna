@@ -3,6 +3,7 @@
 #   SIGN="Developer ID Application: …"  signs for distribution; without it the app is signed "ad hoc",
 #   which is enough on the Mac that built it.
 #   TARGETS="aarch64-apple-darwin"      builds for one processor only.
+#   build.sh compile | pack             does only the first or the second half.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 here=packaging/macos
@@ -10,14 +11,18 @@ version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 targets=${TARGETS:-aarch64-apple-darwin x86_64-apple-darwin}
 export MACOSX_DEPLOYMENT_TARGET=11.0
 
-for t in $targets; do
-  rustup target add "$t"
-  cargo build --release --locked --target "$t" -p muunna-app -p muunna-finder
-done
+if [ "${1:-compile}" = compile ]; then
+  for t in $targets; do
+    rustup target add "$t"
+    cargo build --release --locked --target "$t" -p muunna-app -p muunna-finder
+  done
+fi
+if [ "${1:-pack}" != pack ]; then exit; fi
 join() { # name, destination
   local list=()
   for t in $targets; do list+=("target/$t/release/$1"); done
   lipo -create "${list[@]}" -output "$2"
+  chmod 755 "$2"
 }
 
 app=dist/Muunna.app

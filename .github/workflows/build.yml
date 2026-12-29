@@ -1,6 +1,8 @@
 name: Build
 # Only started by hand, by someone who may write here. Keep it so: no `pull_request` trigger.
 # The actions are named by their exact content, so that nobody can change them behind a version name.
+#
+# A full trial leaves its files in `tried`. A release of the same commit takes them as they are, without building again.
 on:
   workflow_dispatch:
     inputs:
@@ -17,28 +19,45 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # Nearly as fast as the full setting, for a third of the minutes.
-  CARGO_PROFILE_RELEASE_LTO: thin
+  # Only the published files get more, see mac-app. On Windows linking with it never ends on this machine.
+  CARGO_PROFILE_RELEASE_LTO: "off"
   CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
   CARGO_TERM_COLOR: never
   SHOTS_IN_LOG: 1
   LANGUAGE: fr-CA
 
 jobs:
+  # For a release: the last full trial of this very commit, if there is one.
+  find:
+    if: inputs.release
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    outputs:
+      run: ${{ steps.find.outputs.run }}
+    steps:
+      - id: find
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          runs="repos/$GITHUB_REPOSITORY/actions/workflows/build.yml/runs"
+          for run in $(gh api "$runs?head_sha=$GITHUB_SHA&event=workflow_dispatch&status=success&per_page=20" --jq '.workflow_runs[].id'); do
+            n=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts?name=tried" --jq '[.artifacts[] | select(.expired | not)] | length')
+            if [ "$n" = 1 ]; then echo "run=$run" >> "$GITHUB_OUTPUT"; echo "Already tried in run $run."; exit 0; fi
+          done
+          echo "Not tried yet: everything is built and tried first."
+
   windows:
-    if: inputs.windows
+    needs: find
+    if: ${{ inputs.windows && !failure() && !cancelled() && !needs.find.outputs.run }}
     runs-on: windows-latest
     timeout-minutes: 60
-    env:
-      # Linking with the other setting never ends on this machine.
-      CARGO_PROFILE_RELEASE_LTO: "off"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with: { persist-credentials: false }
       - run: rustup toolchain install stable --profile minimal && rustup default stable
         shell: bash
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with: { cache-on-failure: true }
+        with: { cache-on-failure: true, save-if: "${{ github.ref == 'refs/heads/main' }}" }
       - run: ./packaging/windows/build.ps1
         shell: pwsh
         timeout-minutes: 28
@@ -61,26 +80,105 @@ jobs:
           ./packaging/windows/update.ps1
         shell: powershell
         timeout-minutes: 20
+      - run: ./packaging/published.sh build
+        shell: bash
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with: { name: published-Windows, path: target/published }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with: { name: shots-windows, path: dist/shots, retention-days: 5 }
 
-  macos:
-    if: inputs.macos
+  # What is published, for each processor.
+  mac-app:
+    needs: find
+    if: ${{ inputs.macos && !failure() && !cancelled() && !needs.find.outputs.run }}
+    strategy:
+      matrix:
+        target: ${{ fromJSON(inputs.quick && '["aarch64-apple-darwin"]' || '["aarch64-apple-darwin", "x86_64-apple-darwin"]') }}
     runs-on: macos-latest
-    timeout-minutes: 60
+    timeout-minutes: 40
+    env:
+      # Nearly as fast as the full setting, for a third of the minutes.
+      CARGO_PROFILE_RELEASE_LTO: thin
+      TARGETS: ${{ matrix.target }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with: { persist-credentials: false }
       - run: rustup toolchain install stable --profile minimal && rustup default stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with: { cache-on-failure: true }
-      - run: ./packaging/macos/build.sh
-        env:
-          TARGETS: ${{ inputs.quick && 'aarch64-apple-darwin' || '' }}
+        with: { key: "${{ matrix.target }}", cache-on-failure: true, save-if: "${{ github.ref == 'refs/heads/main' }}" }
+      - run: ./packaging/macos/build.sh compile
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: mac-app-${{ matrix.target }}
+          path: |
+            target/*/release/muunna-app
+            target/*/release/muunna-finder
+          retention-days: 1
+
+  # The unit tests, the command line and the programs that check what is published.
+  mac-tests:
+    needs: find
+    if: ${{ inputs.macos && !failure() && !cancelled() && !needs.find.outputs.run }}
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with: { cache-on-failure: true, save-if: "${{ github.ref == 'refs/heads/main' }}" }
       - run: cargo build --release --locked --target aarch64-apple-darwin -p muunna-cli
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with: { name: mac-cli, path: target/*/release/muunna, retention-days: 1 }
       - if: ${{ !inputs.quick }}
         run: cargo test --release --locked --target aarch64-apple-darwin -p muunna-core -p muunna-app
+      - run: ./packaging/published.sh build
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with: { name: published-macOS, path: target/published }
+
+  # The versions that the update starts from.
+  mac-old:
+    needs: find
+    if: ${{ inputs.macos && !failure() && !cancelled() && !needs.find.outputs.run }}
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with: { cache-on-failure: true, save-if: "${{ github.ref == 'refs/heads/main' }}" }
+      - run: ./packaging/macos/old-versions.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with: { name: mac-old, path: target/old, retention-days: 1 }
+
+  # Puts the files together and tries the very disk image that is published.
+  macos:
+    needs: [mac-app, mac-tests, mac-old]
+    if: ${{ !failure() && !cancelled() && needs.mac-app.result == 'success' }}
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with: { pattern: "mac-app-*", path: got }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with: { name: mac-cli, path: got/cli }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with: { name: mac-old, path: target/old }
+      - run: |
+          find target got -type f
+          for d in got/mac-app-*; do
+            to=target/${d#got/mac-app-}/release
+            mkdir -p "$to"; cp "$d"/* "$to/"
+          done
+          install -m 755 "$(find got/cli -name muunna -type f)" target/aarch64-apple-darwin/release/muunna
+          chmod +x target/old/*/muunna-app
+      - run: ./packaging/macos/build.sh pack
+        env:
+          TARGETS: ${{ inputs.quick && 'aarch64-apple-darwin' || '' }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: Muunna-Mac
@@ -93,35 +191,65 @@ jobs:
         if: always()
         with: { name: shots-macos, path: dist/shots, retention-days: 5 }
 
-  release:
-    if: ${{ inputs.release && !failure() && !cancelled() }}
+  # Only once everything has passed on both systems: the files that may be published, and their fingerprints.
+  tried:
     needs: [windows, macos]
+    if: ${{ !inputs.quick && !failure() && !cancelled() && needs.windows.result == 'success' && needs.macos.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with: { pattern: "Muunna-*", merge-multiple: true, path: files }
+      - run: |
+          cd files
+          sha256sum Muunna-*-windows.exe Muunna-*-macos.dmg | tee SHA256SUMS
+          echo "$GITHUB_SHA" > COMMIT
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with: { name: tried, path: files, if-no-files-found: error }
+
+  release:
+    needs: [find, tried]
+    if: ${{ inputs.release && !failure() && !cancelled() && (needs.find.outputs.run || needs.tried.result == 'success') }}
     runs-on: ubuntu-latest
     permissions:
+      actions: read
       contents: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with: { persist-credentials: false }
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with: { pattern: "Muunna-*", merge-multiple: true, path: files }
+        with:
+          name: tried
+          path: files
+          run-id: ${{ needs.find.outputs.run || github.run_id }}
+          github-token: ${{ github.token }}
       - run: |
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-          gh release create "v$version" files/* --target "$GITHUB_SHA" --prerelease --title "Muunna $version" --notes-file packaging/RELEASE.md
+          [ "$(cat files/COMMIT)" = "$GITHUB_SHA" ]
+          (cd files && sha256sum --check --strict SHA256SUMS)
+          gh release create "v$version" "files/Muunna-$version-windows.exe" "files/Muunna-$version-macos.dmg" \
+            --target "$GITHUB_SHA" --prerelease --title "Muunna $version" --notes-file packaging/RELEASE.md
         env: { GH_TOKEN: "${{ github.token }}" }
 
   # Finds and downloads the new release like the app of any user: without a key.
   published:
-    if: ${{ inputs.release && !github.event.repository.private && !failure() && !cancelled() }}
-    needs: release
+    needs: [find, release]
+    if: ${{ inputs.release && !github.event.repository.private && !failure() && !cancelled() && needs.release.result == 'success' }}
     strategy:
       fail-fast: false
       matrix: { os: [windows-latest, macos-latest] }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 90
+    permissions:
+      actions: read
+      contents: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with: { persist-credentials: false }
-      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: published-${{ runner.os }}
+          path: target/published
+          run-id: ${{ needs.find.outputs.run || github.run_id }}
+          github-token: ${{ github.token }}
+      - run: ./packaging/published.sh try
         shell: bash
-      - run: cargo test --locked -p muunna-app --lib -- --ignored --nocapture real_repository
-        env: { MUUNNA_AS: 0.0.1 }
