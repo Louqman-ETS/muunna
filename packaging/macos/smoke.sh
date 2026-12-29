@@ -95,6 +95,17 @@ sleep 1
 shot window-done
 osascript -e 'tell application "Muunna" to quit' ; killall Muunna 2>/dev/null
 
+echo "--- a video opens the window"
+open "$(python3 -c "import sys,urllib.parse as u; print('muunna://compress?file='+u.quote(sys.argv[1]))" "$dir/film.mp4")"
+sleep 3
+shot compress-files
+osascript -e 'tell application "System Events" to tell process "Muunna" to key code 36'
+video() { ls "$dir" | grep -q "^film - "; }
+check "the lighter video is made" wait_for video
+sleep 1
+shot compress-done
+osascript -e 'tell application "Muunna" to quit'; killall Muunna 2>/dev/null; sleep 1
+
 echo "--- several files in one"
 echo premier > "$dir/un.txt"; echo second > "$dir/deux.txt"; echo dernier > "$dir/trois.txt"
 open "$(python3 -c "import sys,urllib.parse as u; print('muunna://merge?'+'&'.join('file='+u.quote(f) for f in sys.argv[1:]))" "$dir"/{un,deux,trois}.txt)"

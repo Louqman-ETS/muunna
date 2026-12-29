@@ -90,12 +90,25 @@ Start-Sleep 2
 Shot 'window-done'
 Get-Process Muunna -ErrorAction Ignore | Stop-Process -Force
 
+'--- a video opens the window'
+Start-Process $app "--compress `"$dir\film.mp4`""
+try {
+    Check 'it is in the list' ([bool](Find 'film.mp4'))
+    Start-Sleep 1
+    Shot 'compress-files'
+    $test = New-Object Windows.Automation.AndCondition (New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::NameProperty), 'Compresser'), (New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ClassNameProperty), 'Button')
+    [Windows.Automation.AutomationElement]::RootElement.FindFirst('Descendants', $test).GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+    Check 'the lighter video is made' (WaitFor { Test-Path "$dir\film - *.mp4" } 40)
+    Start-Sleep 1
+    Shot 'compress-done'
+} catch { Check "compress: $_" $false }
+Get-Process Muunna -ErrorAction Ignore | Stop-Process -Force
+
 '--- several files in one'
 try {
     $few = "$env:PUBLIC\ordre"; New-Item -ItemType Directory $few -Force | Out-Null
     Set-Content "$few\un.txt" 'premier'; Set-Content "$few\deux.txt" 'second'; Set-Content "$few\trois.txt" 'dernier'
-    # Windows lets no file be dragged in a program started by an administrator: like a user, then.
-    runas /trustlevel:0x20000 "`"$app`" --merge $few\un.txt $few\deux.txt $few\trois.txt"
+    Start-Process $app "--merge $few\un.txt $few\deux.txt $few\trois.txt"
     Check 'the window lists them by name' ([bool](Find '1. deux.txt'))
     Start-Sleep 1
     Shot 'merge-files'
