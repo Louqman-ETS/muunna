@@ -1,5 +1,6 @@
 //! Texts of the interface, in French and English.
 
+use crate::ffmpeg::{self, Action, Setup, Way};
 use crate::update::{State, Trouble};
 use muunna_core::{Error, Format};
 use std::sync::OnceLock;
@@ -72,6 +73,15 @@ texts! {
     updates = "Mises à jour automatiques", "Automatic updates";
     updates_menu = "Mises à jour automatiques…", "Automatic updates…";
     updates_what = "Muunna regarde sur GitHub s’il existe une version plus récente, la télécharge et l’installe à la fermeture. Rien n’est envoyé sur vous ni sur vos fichiers.", "Muunna looks on GitHub for a newer version, downloads it and installs it when you quit. Nothing about you or your files is sent.";
+    needs_ffmpeg = "demande FFmpeg", "needs FFmpeg";
+    ffmpeg_what = "FFmpeg est un programme gratuit qui permet à Muunna de convertir le son et la vidéo, comme MP4 vers MP3. Les images, les PDF et les documents marchent sans lui.", "FFmpeg is a free program that lets Muunna convert audio and video, such as MP4 to MP3. Images, PDF and documents work without it.";
+    ffmpeg_install = "Installer FFmpeg…", "Install FFmpeg…";
+    ffmpeg_title = "Installer FFmpeg ?", "Install FFmpeg?";
+    ffmpeg_page = "Ouvrir la page de FFmpeg", "Open the FFmpeg page";
+    ffmpeg_installing = "Installation de FFmpeg… Cela peut prendre quelques minutes.", "Installing FFmpeg… This can take a few minutes.";
+    ffmpeg_by_hand = "Une fois FFmpeg installé, cliquer sur « Vérifier à nouveau ».", "Once FFmpeg is installed, click “Check again”.";
+    install = "Installer", "Install";
+    check_again = "Vérifier à nouveau", "Check again";
     turned_on = "Activées", "On";
     turned_off = "Désactivées", "Off";
     turn_on = "Activer", "Turn on";
@@ -177,6 +187,59 @@ pub fn explain(e: &Error) -> String {
         Error::InFile { name, source, .. } => format!("{name} : {}", explain(source)),
         Error::Cancelled => "Annulé".into(),
         Error::Other(s) => s.clone(),
+    }
+}
+
+/// What the user agrees to before FFmpeg is installed.
+pub fn ffmpeg_ask(way: Way) -> String {
+    let how = match (way, fr()) {
+        (Way::Winget, true) => "winget, l’outil d’installation de Windows, téléchargera FFmpeg sur Internet (plus de 100\u{a0}Mo).",
+        (Way::Winget, false) => "winget, the package manager of Windows, will download FFmpeg from the Internet (over 100 MB).",
+        (Way::Homebrew, true) => "Homebrew téléchargera FFmpeg sur Internet, avec les bibliothèques dont il a besoin.",
+        (Way::Homebrew, false) => "Homebrew will download FFmpeg from the Internet, with the libraries it needs.",
+        (Way::Page, true) => "La page de téléchargement de FFmpeg s’ouvrira dans le navigateur : Muunna ne peut pas l’installer seule sur cet ordinateur.",
+        (Way::Page, false) => "The download page of FFmpeg will open in the browser: Muunna cannot install it by itself on this computer.",
+    };
+    let whose = if fr() {
+        "FFmpeg ne fait pas partie de Muunna : il vient d’un autre projet, avec sa propre licence. Les fichiers de la liste ne quittent pas cet ordinateur."
+    } else {
+        "FFmpeg is not part of Muunna: it comes from a third party, with its own licence. The files of the list do not leave this computer."
+    };
+    format!("{how}\n\n{whose}")
+}
+
+pub fn ffmpeg_action(a: Action) -> &'static str {
+    match a {
+        Action::Install => ffmpeg_install(),
+        Action::Stop => cancel(),
+        Action::LookAgain => check_again(),
+        Action::OpenPage => ffmpeg_page(),
+    }
+}
+
+/// Where the installation stands, once there is something to say.
+pub fn ffmpeg_setup(s: &Setup) -> Option<String> {
+    match s {
+        Setup::Offered => None,
+        Setup::Installing => Some(ffmpeg_installing().into()),
+        Setup::Page => Some(ffmpeg_by_hand().into()),
+        Setup::Failed(t) => Some(ffmpeg_trouble(t)),
+    }
+}
+
+fn ffmpeg_trouble(t: &ffmpeg::Trouble) -> String {
+    use ffmpeg::Trouble::*;
+    match (t, fr()) {
+        (Cancelled, true) => "Installation annulée.".into(),
+        (Cancelled, false) => "Installation cancelled.".into(),
+        (NotReady, true) => "Homebrew n’a pas de FFmpeg prêt pour ce Mac. La page de FFmpeg en propose d’autres.".into(),
+        (NotReady, false) => "Homebrew has no ready-made FFmpeg for this Mac. The FFmpeg page offers others.".into(),
+        (Network, true) => "Internet ne répond pas : FFmpeg n’a pas pu être téléchargé.".into(),
+        (Network, false) => "The Internet does not answer: FFmpeg could not be downloaded.".into(),
+        (Failed(e), true) => format!("FFmpeg n’a pas pu être installé : {e}"),
+        (Failed(e), false) => format!("FFmpeg could not be installed: {e}"),
+        (NotFound, true) => "FFmpeg reste introuvable. Muunna le cherche dans les dossiers du PATH.".into(),
+        (NotFound, false) => "FFmpeg is still not found. Muunna looks for it in the folders of the PATH.".into(),
     }
 }
 

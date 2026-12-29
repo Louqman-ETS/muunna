@@ -1,6 +1,7 @@
 //! The window, made of WinUI 3 controls: it follows the theme, accent colour and text size of Windows.
 
 use super::{Bell, dialogs, menu};
+use muunna_app::ffmpeg::{self, Action, Setup, Way};
 use muunna_app::model::{Event, Mode, Model, Status};
 use muunna_app::update::{self, State, Trouble};
 use muunna_app::{inbox, text};
@@ -39,6 +40,10 @@ enum Msg {
     Update(Result<State, Trouble>),
     Restart,
     OpenFile(PathBuf),
+    Ffmpeg(Action),
+    /// Whether the user agrees to install it.
+    Setup(bool),
+    SetupDone(Result<(), ffmpeg::Trouble>),
 }
 
 struct Main {
@@ -54,6 +59,9 @@ struct Main {
     /// The page of the updates is shown, and GitHub is being asked.
     updates: bool,
     asking: bool,
+    /// Whether to install FFmpeg is being asked, and how it would be.
+    ask_setup: bool,
+    way: Way,
 }
 
 /// Just wide enough for the bar at the bottom, whose words grow with the text size of Windows (1 to 2.25):
@@ -136,6 +144,8 @@ impl Component for Main {
             trouble: None,
             updates: false,
             asking: false,
+            ask_setup: false,
+            way: Way::Page,
         };
         if m.update != State::Off {
             context.spawn_background(|_| Msg::Update(update::check(false)));
@@ -239,6 +249,28 @@ impl Component for Main {
                 let _ = context.close_window();
             }
             Msg::OpenFile(p) => dialogs::launch(p.as_os_str()),
+            Msg::Setup(yes) => {
+                self.ask_setup = false;
+                if yes && self.way == Way::Page {
+                    self.open_ffmpeg_page();
+                } else if yes && let Some(cancel) = self.model.begin_setup() {
+                    context.spawn_background(move |_| Msg::SetupDone(ffmpeg::install(&cancel)));
+                }
+            }
+            Msg::SetupDone(r) => {
+                self.model.end_setup(r);
+                self.refresh_menu();
+            }
+            Msg::Ffmpeg(Action::Install) => {
+                self.way = ffmpeg::way();
+                self.ask_setup = true;
+            }
+            Msg::Ffmpeg(Action::Stop) => self.model.stop_setup(),
+            Msg::Ffmpeg(Action::OpenPage) => self.open_ffmpeg_page(),
+            Msg::Ffmpeg(Action::LookAgain) => {
+                self.model.look_for_ffmpeg();
+                self.refresh_menu();
+            }
             Msg::Mail(more) => {
                 let (files, mode) = inbox::receive();
                 // A second start without files only brings the window to the front.
@@ -249,6 +281,7 @@ impl Component for Main {
                 }
             }
         }
+        self.model.catch_up();
     }
 
     fn view(&self, _: &(), context: &mut ViewContext<Self>) -> View {
@@ -284,7 +317,7 @@ impl Component for Main {
             }))
             .background(Color::transparent())
             .content(body)
-            .into()
+            .content_dialog(self.setup_dialog(context))
     }
 }
 
@@ -310,6 +343,57 @@ impl Main {
                 .content(line)
                 .into(),
         )
+    }
+
+    fn open_ffmpeg_page(&mut self) {
+        dialogs::launch(ffmpeg::PAGE.as_ref());
+        self.model.setup = Setup::Page;
+    }
+
+    /// The right-click menu lists what this computer can do: more, once FFmpeg is there.
+    fn refresh_menu(&self) {
+        if self.right_click && self.model.setup == Setup::Offered {
+            let _ = menu::register();
+        }
+    }
+
+    /// Nothing is downloaded before the answer.
+    fn setup_dialog(&self, context: &mut ViewContext<Self>) -> ContentDialog {
+        let way = self.way;
+        ContentDialog::new()
+            .is_open(self.ask_setup)
+            .title(text::ffmpeg_title())
+            .content(TextBlock::new().text(text::ffmpeg_ask(way)).text_wrapping(TextWrapping::Wrap))
+            .primary_button_text(if way == Way::Page { text::ffmpeg_page() } else { text::install() })
+            .close_button_text(text::cancel())
+            .on_closed(context.callback(|r| Msg::Setup(r == ContentDialogResult::Primary)))
+    }
+
+    /// What FFmpeg is and how to get it, under the first file that needs it.
+    fn setup(&self, context: &mut ViewContext<Self>) -> View {
+        let say = |s: &str| TextBlock::new().text(s).font_size(12.0).text_wrapping(TextWrapping::Wrap);
+        let setup = &self.model.setup;
+        let mut v: Vec<View> = vec![say(text::ffmpeg_what()).into()];
+        if let Some(s) = text::ffmpeg_setup(setup) {
+            let line = say(&s);
+            v.push(if matches!(setup, Setup::Failed(_)) { line.foreground(ThemeBrush::SystemCritical) } else { line }.into());
+        }
+        if *setup == Setup::Installing {
+            v.push(ProgressBar::new().is_indeterminate(true).into());
+        }
+        let row: Vec<View> = setup
+            .actions()
+            .iter()
+            .map(|a| {
+                let act = context.message(Msg::Ffmpeg(*a));
+                match a {
+                    Action::OpenPage => HyperlinkButton::new().on_click(act).content(text::ffmpeg_action(*a)).into(),
+                    _ => Button::new().on_click(act).content(text::ffmpeg_action(*a)).into(),
+                }
+            })
+            .collect();
+        v.push(StackPanel::new().orientation(Orientation::Horizontal).spacing(8.0).children(row).into());
+        StackPanel::new().spacing(8.0).margin(Thickness::new(0.0, 8.0, 0.0, 0.0)).children(v).into()
     }
 
     fn update_page(&self, context: &mut ViewContext<Self>) -> View {
@@ -415,10 +499,10 @@ impl Main {
         StackPanel::new().orientation(Orientation::Horizontal).children((up, down)).into()
     }
 
-    fn row(&self, at: usize, context: &mut ViewContext<Self>) -> Border {
+    fn row(&self, at: usize, setup: bool, context: &mut ViewContext<Self>) -> Border {
         let item = &self.model.items[at];
         let merge = self.model.mode == Mode::Merge;
-        let failed = matches!(item.status, Status::Failed(_));
+        let failed = matches!(item.status, Status::Failed(_) | Status::NeedsFfmpeg);
         let action: View = match &item.status {
             Status::Running => ProgressRing::new().is_active(true).width(18.0).height(18.0).into(),
             Status::Done(_) | Status::Lighter(..) => {
@@ -432,23 +516,25 @@ impl Main {
                 .content(FontIcon::new().glyph("\u{E711}").font_size(12.0))
                 .into(),
         };
-        let mut note = TextBlock::new().text(item.note()).font_size(12.0).text_trimming(TextTrimming::CharacterEllipsis);
+        let mut note = TextBlock::new().text(self.model.note(item)).font_size(12.0).text_trimming(TextTrimming::CharacterEllipsis);
         note = if failed { note.foreground(ThemeBrush::SystemCritical) } else { note.opacity(0.7) };
         let name = if merge { format!("{}. {}", at + 1, item.name()) } else { item.name() };
         let moves: View = if merge && !self.model.running { self.moves(at, context) } else { Border::new().into() };
+        let setup: View = if setup { self.setup(context) } else { Border::new().into() };
         Border::new()
             .background(ThemeBrush::CardBackground)
             .border_brush(ThemeBrush::CardStroke)
             .border_thickness(Thickness::uniform(1.0))
             .corner_radius(CornerRadius::uniform(4.0))
             .padding(Thickness::xy(12.0, 8.0))
-            .content(Grid::new().columns([GridLength::STAR, GridLength::Auto, GridLength::Auto]).column_spacing(8.0).children((
+            .content(Grid::new().rows([GridLength::Auto, GridLength::Auto]).columns([GridLength::STAR, GridLength::Auto, GridLength::Auto]).column_spacing(8.0).children((
                 StackPanel::new().children((
                     TextBlock::new().text(name).text_trimming(TextTrimming::CharacterEllipsis),
                     note,
                 )),
                 Border::new().grid_column(1).vertical_alignment(VerticalAlignment::Center).content(moves),
                 Border::new().grid_column(2).vertical_alignment(VerticalAlignment::Center).content(action),
+                Border::new().grid_row(1).grid_column_span(3).content(setup),
             )))
     }
 
@@ -457,7 +543,7 @@ impl Main {
         // Very long lists stay fluid: the rest is summed up in the line above.
         let shown = self.model.items.len().min(MOST_SHOWN);
         if self.model.mode == Mode::Merge && self.model.items.len() == shown {
-            let items: Vec<DataItem> = (0..shown).map(|i| DataItem::new(self.model.items[i].id.to_string(), self.model.items[i].name()).content(self.row(i, context))).collect();
+            let items: Vec<DataItem> = (0..shown).map(|i| DataItem::new(self.model.items[i].id.to_string(), self.model.items[i].name()).content(self.row(i, false, context))).collect();
             return ListView::new()
                 // The list keeps room around its rows, which the other lists do not have.
                 .margin(Thickness::new(-16.0, 0.0, -12.0, 0.0))
@@ -469,7 +555,8 @@ impl Main {
                 .items(items)
                 .into();
         }
-        let rows: Vec<KeyedView> = (0..shown).map(|i| keyed(self.model.items[i].id.to_string(), self.row(i, context))).collect();
+        let ffmpeg = self.model.ffmpeg_row();
+        let rows: Vec<KeyedView> = (0..shown).map(|i| keyed(self.model.items[i].id.to_string(), self.row(i, ffmpeg == Some(i), context))).collect();
         ScrollViewer::new().content(StackPanel::new().spacing(4.0).keyed_children(rows)).into()
     }
 
