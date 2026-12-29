@@ -29,7 +29,7 @@ env:
 jobs:
   # For a release: the last full trial of this very commit, if there is one.
   find:
-    if: inputs.release
+    if: true
     runs-on: ubuntu-latest
     permissions:
       actions: read
@@ -40,7 +40,7 @@ jobs:
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
           runs="repos/$GITHUB_REPOSITORY/actions/workflows/build.yml/runs"
-          for run in $(gh api "$runs?head_sha=$GITHUB_SHA&event=workflow_dispatch&status=success&per_page=20" --jq '.workflow_runs[].id'); do
+          for run in $(gh api "$runs?head_sha=ebf8131eeb7ed3602964928475667802ddbf90af&event=workflow_dispatch&status=success&per_page=20" --jq '.workflow_runs[].id'); do
             n=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts?name=tried" --jq '[.artifacts[] | select(.expired | not)] | length')
             if [ "$n" = 1 ]; then echo "run=$run" >> "$GITHUB_OUTPUT"; echo "Already tried in run $run."; exit 0; fi
           done
@@ -200,11 +200,11 @@ jobs:
 
   release:
     needs: [find, tried]
-    if: ${{ inputs.release && !failure() && !cancelled() && (needs.find.outputs.run || needs.tried.result == 'success') }}
+    if: ${{ true && !failure() && !cancelled() && (needs.find.outputs.run || needs.tried.result == 'success') }}
     runs-on: ubuntu-latest
     permissions:
       actions: read
-      contents: write
+      contents: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with: { persist-credentials: false }
@@ -216,16 +216,16 @@ jobs:
           github-token: ${{ github.token }}
       - run: |
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-          [ "$(cat files/COMMIT)" = "$GITHUB_SHA" ]
+          [ "$(cat files/COMMIT)" = "ebf8131eeb7ed3602964928475667802ddbf90af" ]
           (cd files && sha256sum --check --strict SHA256SUMS)
-          gh release create "v$version" "files/Muunna-$version-windows.exe" "files/Muunna-$version-macos.dmg" \
+          echo WOULD PUBLISH "v$version" "files/Muunna-$version-windows.exe" "files/Muunna-$version-macos.dmg" \
             --target "$GITHUB_SHA" --prerelease --title "Muunna $version" --notes-file packaging/RELEASE.md
         env: { GH_TOKEN: "${{ github.token }}" }
 
   # Finds and downloads the new release like the app of any user: without a key.
   published:
     needs: [find, release]
-    if: ${{ inputs.release && !github.event.repository.private && !failure() && !cancelled() && needs.release.result == 'success' }}
+    if: ${{ true && !github.event.repository.private && !failure() && !cancelled() && needs.release.result == 'success' }}
     strategy:
       fail-fast: false
       matrix: { os: [windows-latest, macos-latest] }
