@@ -1,7 +1,7 @@
 //! State of the window, without any drawing.
 
 use muunna_core::compress::{self, Compressed};
-use muunna_core::{Error, Fidelity, Format, Job, Kind, Options, common_targets, convert, default_output, merge};
+use muunna_core::{Error, Fidelity, Format, Job, Kind, Lost, Options, common_targets, convert, default_output, merge};
 use rayon::prelude::*;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -49,7 +49,8 @@ pub enum Goal {
 pub enum Status {
     Waiting,
     Running,
-    Done(Vec<PathBuf>),
+    /// The new files, and what they do not hold.
+    Done(Vec<PathBuf>, Lost),
     /// Made lighter: the size before and after.
     Lighter(PathBuf, u64, u64),
     /// Nothing to gain without a visible loss.
@@ -80,7 +81,7 @@ impl Item {
                 None => crate::text::unknown().into(),
             },
             Status::Running => crate::text::running().into(),
-            Status::Done(files) => match files.as_slice() {
+            Status::Done(files, _) => match files.as_slice() {
                 [one] => one.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
                 many => crate::text::count(many.len()),
             },
@@ -94,10 +95,15 @@ impl Item {
         }
     }
 
+    /// A line under the note, when the result does not hold everything.
+    pub fn lost(&self) -> Option<String> {
+        if let Status::Done(_, l) = &self.status { crate::text::lost(l) } else { None }
+    }
+
     /// First of the new files.
     pub fn result(&self) -> Option<&Path> {
         match &self.status {
-            Status::Done(f) => f.first().map(PathBuf::as_path),
+            Status::Done(f, _) => f.first().map(PathBuf::as_path),
             Status::Lighter(f, ..) => Some(f),
             _ => None,
         }
@@ -388,7 +394,7 @@ impl Model {
         match e {
             Event::Started(id) => set(id, Status::Running),
             Event::Finished(id, s) => set(id, s),
-            Event::Merged(Ok(file)) => self.items.iter_mut().for_each(|i| i.status = Status::Done(vec![file.clone()])),
+            Event::Merged(Ok(file)) => self.items.iter_mut().for_each(|i| i.status = Status::Done(vec![file.clone()], Lost::default())),
             Event::Merged(Err((id, why))) => {
                 // Without a culprit, the first line says it.
                 let id = id.or(self.items.first().map(|i| i.id));
@@ -415,7 +421,7 @@ fn run_one(path: &Path, goal: Goal, folder: Option<&Path>, cancel: &AtomicBool) 
     let made = match goal {
         Goal::To(to) => {
             let job = Job { input: path.into(), output: default_output(path, to, folder), to, options: Options::default() };
-            convert(&job, cancel).map(|o| Status::Done(o.files))
+            convert(&job, cancel).map(|o| Status::Done(o.files, o.lost))
         }
         Goal::Lighter => match Format::detect(path).filter(|f| compress::offered(*f)) {
             None => return Status::Failed(crate::text::not_lighter().into()),
@@ -432,21 +438,27 @@ fn run_one(path: &Path, goal: Goal, folder: Option<&Path>, cancel: &AtomicBool) 
 /// file, under a title; nothing when all went as expected.
 pub fn quietly(files: &[PathBuf], goal: Goal) -> Option<(&'static str, Vec<(PathBuf, String)>)> {
     let cancel = AtomicBool::new(false);
-    let done: Vec<(PathBuf, Status)> = files
+    let mut done: Vec<(PathBuf, Status)> = files
         .par_iter()
         .filter(|f| !matches!(goal, Goal::To(to) if Format::detect(f) == Some(to)))
         .map(|f| (f.clone(), run_one(f, goal, None, &cancel)))
         .collect();
     let failed = done.iter().any(|d| matches!(d.1, Status::Failed(_)));
+    let lost = done.iter().any(|d| matches!(&d.1, Status::Done(_, l) if !l.is_empty()));
     let title = match (failed, goal) {
+        (true, Goal::To(_)) if lost => crate::text::look_title(),
         (true, Goal::To(_)) => crate::text::failed_title(),
         (true, Goal::Lighter) => crate::text::lighter_failed_title(),
-        (false, _) => crate::text::already_title(),
+        (false, Goal::To(_)) => crate::text::lost_title(),
+        (false, Goal::Lighter) => crate::text::already_title(),
     };
+    // Only the first lines are shown.
+    done.sort_by_key(|d| !matches!(d.1, Status::Failed(_)));
     let lines: Vec<(PathBuf, String)> = done
         .into_iter()
         .filter_map(|(f, s)| match s {
             Status::Failed(e) => Some((f, e)),
+            Status::Done(_, l) => Some((f, crate::text::lost(&l)?)),
             Status::Already => Some((f, crate::text::already().into())),
             _ => None,
         })
@@ -566,7 +578,7 @@ mod tests {
         while m.running {
             m.apply(rx.recv().unwrap());
         }
-        assert!(m.items.iter().all(|i| matches!(i.status, Status::Done(_))), "{:?}", m.items);
+        assert!(m.items.iter().all(|i| matches!(i.status, Status::Done(..))), "{:?}", m.items);
         assert!(d.join("a.docx").is_file() && d.join("b.docx").is_file());
         assert!(m.finished() && !m.can_start());
         m.add([]);
@@ -589,7 +601,7 @@ mod tests {
         assert!(m.can_start());
         assert_eq!(m.items[0].path, path);
         // The results of the batch that just ended stay in the list.
-        m.items[0].status = Status::Done(vec![d.join("next.pdf")]);
+        m.items[0].status = Status::Done(vec![d.join("next.pdf")], Lost::default());
         m.running = true;
         let after = d.join("after.md");
         std::fs::write(&after, "After").unwrap();
@@ -668,6 +680,37 @@ mod tests {
         run(&mut m);
         assert!(matches!(m.items[1].status, Status::Failed(_)) && m.items[0].status == Status::Waiting, "{:?}", m.items);
         assert!(m.can_start() && !d.join("whole (2).txt").exists());
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn what_is_lost_is_told_once() {
+        let d = temp("lost");
+        let page = d.join("page.svg");
+        std::fs::write(&page, r#"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="280"><path d="M20 20h160v240z"/></svg>"#).unwrap();
+        let words = d.join("words.txt");
+        std::fs::write(&words, "Words").unwrap();
+        assert_eq!(quietly(&[page.clone(), words.clone()], Goal::To(Format::Pdf)), None);
+        let (scan, text) = (d.join("page.pdf"), d.join("words.pdf"));
+        assert_eq!(quietly(&[text.clone()], Goal::To(Format::Docx)), None);
+        let message = crate::text::lost(&Lost { scan: true, ..Default::default() }).unwrap();
+        let told = quietly(&[text.clone(), scan.clone()], Goal::To(Format::Docx)).unwrap();
+        assert_eq!(told, (crate::text::lost_title(), vec![(scan.clone(), message.clone())]));
+        // What failed comes first.
+        let bad = d.join("bad.pdf");
+        std::fs::write(&bad, "%PDF-1.4 nothing").unwrap();
+        let (title, lines) = quietly(&[scan.clone(), bad.clone()], Goal::To(Format::Docx)).unwrap();
+        assert_eq!((title, lines.len(), &lines[0].0, &lines[1]), (crate::text::look_title(), 2, &bad, &(scan.clone(), message.clone())));
+
+        let mut m = Model { folder: None, ..Default::default() };
+        m.add([scan, text]);
+        m.choose(Format::Docx);
+        let (tx, rx) = mpsc::channel();
+        m.start(move |e| drop(tx.send(e)));
+        while m.running {
+            m.apply(rx.recv().unwrap());
+        }
+        assert_eq!(m.items.iter().map(Item::lost).collect::<Vec<_>>(), [Some(message), None]);
         std::fs::remove_dir_all(d).unwrap();
     }
 

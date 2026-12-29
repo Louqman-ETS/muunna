@@ -1,7 +1,7 @@
 //! Texts of the interface, in French and English.
 
 use crate::update::{State, Trouble};
-use muunna_core::{Error, Format};
+use muunna_core::{Error, Format, Lost};
 use std::sync::OnceLock;
 
 static FRENCH: OnceLock<bool> = OnceLock::new();
@@ -60,6 +60,8 @@ texts! {
     no_common = "Aucun format commun", "No common format";
     approximate = "Mise en page approximative : vérifier le résultat.", "Approximate layout: check the result.";
     failed_title = "La conversion a échoué", "The conversion failed";
+    lost_title = "Tout n’a pas été gardé", "Not everything was kept";
+    look_title = "Des fichiers sont à vérifier", "Some files need a look";
     menu_file = "Fichier", "File";
     menu_window = "Fenêtre", "Window";
     menu_about = "À propos de Muunna", "About Muunna";
@@ -152,12 +154,15 @@ pub fn summary_lighter(done: usize, gained: u64, failed: usize) -> String {
     }
 }
 
+fn capital(s: &str) -> String {
+    let mut c = s.chars();
+    c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+}
+
 /// Explains an error in words that say what to do.
 pub fn explain(e: &Error) -> String {
     if !fr() {
-        let s = e.to_string();
-        let mut c = s.chars();
-        return c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or(s);
+        return capital(&e.to_string());
     }
     match e {
         Error::Io(e) => match e.kind() {
@@ -178,6 +183,51 @@ pub fn explain(e: &Error) -> String {
         Error::Cancelled => "Annulé".into(),
         Error::Other(s) => s.clone(),
     }
+}
+
+/// What the result does not hold; nothing when nothing was lost.
+pub fn lost(l: &Lost) -> Option<String> {
+    (!l.is_empty()).then(|| lost_in(l, fr()))
+}
+
+fn lost_in(l: &Lost, french: bool) -> String {
+    if !french {
+        return capital(&l.to_string());
+    }
+    let mut said = Vec::new();
+    match l.charts {
+        0 => {}
+        1 => said.push("1 graphique n’a pas été gardé".to_string()),
+        n => said.push(format!("{n} graphiques n’ont pas été gardés")),
+    }
+    match l.equations {
+        0 => {}
+        1 => said.push("1 formule n’a pas été gardée telle quelle".to_string()),
+        n => said.push(format!("{n} formules n’ont pas été gardées telles quelles")),
+    }
+    if l.scan {
+        said.push("Ce PDF est un scan : son texte ne peut pas être modifié".to_string());
+    }
+    said.join(" ; ")
+}
+
+#[test]
+fn what_is_lost_is_said_in_both_languages() {
+    let none = Lost::default();
+    let cases = [
+        (Lost { charts: 1, ..none }, "1 graphique n’a pas été gardé", "1 chart was left out"),
+        (Lost { equations: 1, ..none }, "1 formule n’a pas été gardée telle quelle", "1 equation was not kept as it was"),
+        (Lost { scan: true, ..none }, "Ce PDF est un scan : son texte ne peut pas être modifié", "This PDF is a scan: its text cannot be edited"),
+        (
+            Lost { charts: 2, equations: 3, ..none },
+            "2 graphiques n’ont pas été gardés ; 3 formules n’ont pas été gardées telles quelles",
+            "2 charts were left out; 3 equations were not kept as they were",
+        ),
+    ];
+    for (l, french, english) in cases {
+        assert_eq!([lost_in(&l, true), lost_in(&l, false)], [french, english]);
+    }
+    assert_eq!(lost(&none), None);
 }
 
 /// One line on the updates.

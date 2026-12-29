@@ -144,7 +144,7 @@ define_class!(
             let row = usize::try_from(sender.tag()).unwrap_or(usize::MAX);
             let hit = self.ivars().model.borrow().items.get(row).map(|i| (i.id, i.status.clone()));
             match hit {
-                Some((_, Status::Done(files))) => reveal(&files),
+                Some((_, Status::Done(files, _))) => reveal(&files),
                 Some((_, Status::Lighter(file, ..))) => reveal(&[file]),
                 Some((id, _)) => {
                     self.ivars().model.borrow_mut().remove(id);
@@ -693,7 +693,7 @@ impl Window {
                 unsafe { p.startAnimation(None) };
                 Retained::into_super(p)
             }
-            Status::Done(_) | Status::Lighter(..) => {
+            Status::Done(..) | Status::Lighter(..) => {
                 let b = self.button(text::show_result(), sel!(rowAction:));
                 b.setTag(row);
                 b.setControlSize(NSControlSize::Small);

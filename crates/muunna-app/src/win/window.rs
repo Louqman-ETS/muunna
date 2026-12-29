@@ -421,7 +421,7 @@ impl Main {
         let failed = matches!(item.status, Status::Failed(_));
         let action: View = match &item.status {
             Status::Running => ProgressRing::new().is_active(true).width(18.0).height(18.0).into(),
-            Status::Done(_) | Status::Lighter(..) => {
+            Status::Done(..) | Status::Lighter(..) => {
                 let first = item.result().map(PathBuf::from).unwrap_or_default();
                 HyperlinkButton::new().on_click(context.message(Msg::Reveal(first))).content(text::show_result()).into()
             }
