@@ -7,6 +7,10 @@
 
 Both are in the right-click menu, under **Convert**, and in the window. The originals are never touched.
 
+**Command line.** `--compress` and `--merge` work there too. `--jsonl` reports each result, or the formats available, as one JSON object per line, for scripts. The command line program can also be packed as a small archive of its own; the README says how.
+
+Thanks to [ironlegends](https://github.com/ironlegends) for the command line reports, the archive and the templates for issues and pull requests.
+
 **Coming from Kimia, the old name?** On Windows the installer takes it away and keeps your settings. On a Mac, move the old Kimia to the Trash.
 
 ## Windows 10 and 11
