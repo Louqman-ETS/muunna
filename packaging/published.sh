@@ -22,7 +22,7 @@ for n in 1 2 3; do
   if $to/try.exe --ignored --nocapture real_repository 2>&1 | tee $to/said.txt; then exit; fi
   # GitHub counts the questions asked without a key by address, and these machines share theirs.
   grep -q "GitHub: 403" $to/said.txt || exit 1
-  reset=$(curl -s https://api.github.com/rate_limit | sed -n 's/.*"reset": *\([0-9]*\).*/\1/p' | sort -n | tail -1)
+  reset=$(curl -s https://api.github.com/rate_limit | sed -n 's/.*"reset": *\([0-9]*\).*/\1/p' | head -1)
   wait=$((${reset:-0} - $(date +%s) + 20))
   [ $wait -gt 20 ] && [ $wait -lt 3700 ] || wait=300
   echo "GitHub refuses this shared machine for now: again in $wait s"

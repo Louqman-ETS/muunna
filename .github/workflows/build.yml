@@ -141,6 +141,8 @@ jobs:
   mac-old:
     needs: find
     if: ${{ inputs.macos && !failure() && !cancelled() && !needs.find.outputs.run }}
+    strategy:
+      matrix: { version: [first, last] }
     runs-on: macos-latest
     timeout-minutes: 40
     steps:
@@ -148,10 +150,10 @@ jobs:
         with: { persist-credentials: false }
       - run: rustup toolchain install stable --profile minimal && rustup default stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with: { cache-on-failure: true, save-if: "${{ github.ref == 'refs/heads/main' }}" }
-      - run: ./packaging/macos/old-versions.sh
+        with: { key: "${{ matrix.version }}", cache-on-failure: true, save-if: "${{ github.ref == 'refs/heads/main' }}" }
+      - run: ./packaging/macos/old-versions.sh ${{ matrix.version }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with: { name: mac-old, path: target/old, retention-days: 1 }
+        with: { name: "mac-old-${{ matrix.version }}", path: "target/*/${{ matrix.version }}", retention-days: 1 }
 
   # Puts the files together and tries the very disk image that is published.
   macos:
@@ -162,20 +164,10 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with: { persist-credentials: false }
+      # A `*` in the path of an upload keeps the folders after it: everything comes back where it was in `target`.
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with: { pattern: "mac-app-*", path: got }
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with: { name: mac-cli, path: got/cli }
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with: { name: mac-old, path: target/old }
-      - run: |
-          find target got -type f
-          for d in got/mac-app-*; do
-            to=target/${d#got/mac-app-}/release
-            mkdir -p "$to"; cp "$d"/* "$to/"
-          done
-          install -m 755 "$(find got/cli -name muunna -type f)" target/aarch64-apple-darwin/release/muunna
-          chmod +x target/old/*/muunna-app
+        with: { pattern: "mac-*", merge-multiple: true, path: target }
+      - run: chmod +x target/*/release/muunna target/old/*/muunna-app
       - run: ./packaging/macos/build.sh pack
         env:
           TARGETS: ${{ inputs.quick && 'aarch64-apple-darwin' || '' }}
