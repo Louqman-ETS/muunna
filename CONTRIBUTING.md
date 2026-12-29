@@ -25,7 +25,7 @@ Use `Fixes #123` when the change resolves the issue or `Related #123` for partia
 
 ## Releases
 
-Use the [release notes template](.github/RELEASE_TEMPLATE.md) when preparing a release.
+Use the [release notes template](.github/RELEASE_TEMPLATE.md) when drafting notes. Publish the final notes from [packaging/RELEASE.md](packaging/RELEASE.md).
 
 ## Development
 

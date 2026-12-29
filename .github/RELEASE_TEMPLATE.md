@@ -22,7 +22,7 @@
 
 ## Installation & Update
 
-- Link the appropriate Windows or macOS package and architecture. Note prerequisites, signing status and available checksums.
-- Explain update steps and known limitations, including untested platforms.
+- Keep the existing Windows and macOS installation instructions in `packaging/RELEASE.md` and update only what changed.
+- Note changes to prerequisites, signing status, available checksums or known limitations.
 
 **Full Changelog:** [link]
