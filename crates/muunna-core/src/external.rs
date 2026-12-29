@@ -4,7 +4,8 @@
 use crate::{Error, Format, Result};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 fn command(program: &Path) -> Command {
     #[allow(unused_mut)]
@@ -26,18 +27,47 @@ fn find(names: &[&str], places: &[PathBuf]) -> Option<PathBuf> {
     }
     // Only absolute folders: a program dropped in the current one must not run.
     dirs.extend(std::env::var_os("PATH").iter().flat_map(std::env::split_paths).filter(|p| p.is_absolute()));
+    #[cfg(windows)]
+    dirs.extend(registry_path().filter(|p| p.is_absolute()));
     dirs.extend_from_slice(places);
     dirs.iter().flat_map(|d| names.iter().map(move |n| d.join(n))).find(|p| p.is_file())
 }
 
+/// The PATH as it is now: a process keeps the one of its start, which lacks what was installed since.
+#[cfg(windows)]
+fn registry_path() -> impl Iterator<Item = PathBuf> {
+    use windows::Win32::System::Registry::*;
+    use windows::core::w;
+    let machine = w!("SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment");
+    let read = |(root, key)| {
+        // The longest value a variable can have.
+        let mut text = vec![0u16; 32768];
+        let mut size = (text.len() * 2) as u32;
+        // SAFETY: the buffer has the size given. Names such as %USERPROFILE% come back replaced.
+        let r = unsafe { RegGetValueW(root, key, w!("Path"), RRF_RT_REG_SZ, None, Some(text.as_mut_ptr().cast()), Some(&mut size)) };
+        let end = text.iter().position(|c| *c == 0).filter(|_| r.is_ok()).unwrap_or(0);
+        std::env::split_paths(&String::from_utf16_lossy(&text[..end])).collect::<Vec<_>>()
+    };
+    [(HKEY_LOCAL_MACHINE, machine), (HKEY_CURRENT_USER, w!("Environment"))].into_iter().flat_map(read)
+}
+
+/// Kept once found. While it is missing it is looked for again, at most once a second: it may be
+/// installed at any time.
 pub fn ffmpeg() -> Option<&'static Path> {
-    static P: OnceLock<Option<PathBuf>> = OnceLock::new();
-    P.get_or_init(|| {
-        // Apps started from the Finder do not get the PATH of the terminal.
-        let places = ["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from);
-        find(if cfg!(windows) { &["ffmpeg.exe"] } else { &["ffmpeg"] }, &places)
-    })
-    .as_deref()
+    static FOUND: OnceLock<PathBuf> = OnceLock::new();
+    static MISSED: Mutex<Option<Instant>> = Mutex::new(None);
+    if FOUND.get().is_none() {
+        let mut missed = MISSED.lock().unwrap_or_else(|e| e.into_inner());
+        if FOUND.get().is_none() && missed.is_none_or(|t| t.elapsed() > Duration::from_secs(1)) {
+            // Apps started from the Finder do not get the PATH of the terminal.
+            let places = ["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from);
+            match find(if cfg!(windows) { &["ffmpeg.exe"] } else { &["ffmpeg"] }, &places) {
+                Some(p) => drop(FOUND.set(p)),
+                None => *missed = Some(Instant::now()),
+            }
+        }
+    }
+    FOUND.get().map(PathBuf::as_path)
 }
 
 pub fn libreoffice() -> Option<&'static Path> {
