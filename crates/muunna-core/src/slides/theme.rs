@@ -100,12 +100,21 @@ pub enum Filling {
     Picture(Fill),
 }
 
-/// A picture that fills a shape, named by its relation.
+/// Where a picture is named.
+#[derive(Clone)]
+pub enum Source {
+    /// A relation of the part that states the filling.
+    Here(String),
+    /// A relation of the theme.
+    Theme(String),
+    /// The name of the picture in the file.
+    Part(String),
+}
+
+/// A picture that fills a shape.
 #[derive(Clone)]
 pub struct Fill {
-    pub id: String,
-    /// The relations are those of the theme.
-    pub theme: bool,
+    pub from: Source,
     pub crop: [f32; 4],
     pub opacity: f32,
     /// Repeated: scale and first place.
@@ -350,7 +359,7 @@ impl<'t> Palette<'t> {
                 _ => None,
             })
             .collect();
-        Some(Fill { id: attr(blip, "embed")?.to_string(), theme: false, crop: [t, r, b, l], opacity, tile, tints })
+        Some(Fill { from: Source::Here(attr(blip, "embed")?.to_string()), crop: [t, r, b, l], opacity, tile, tints })
     }
 
     /// The filling that a style of the theme gives: a place in its lists and a colour.
@@ -364,8 +373,10 @@ impl<'t> Palette<'t> {
             _ => theme.backs.get(idx - 1001),
         };
         let mut found = f.and_then(|f| with.filling(*f, None)).or_else(|| with.given.map(|(c, a)| Filling::Paint(Paint::Flat(c, a))))?;
-        if let Filling::Picture(p) = &mut found {
-            p.theme = true;
+        if let Filling::Picture(p) = &mut found
+            && let Source::Here(id) = &p.from
+        {
+            p.from = Source::Theme(id.clone());
         }
         Some(found)
     }

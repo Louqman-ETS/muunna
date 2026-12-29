@@ -5,7 +5,7 @@
 use super::place::{Cell, Part, Sheet, Text, What};
 use super::text::Setting;
 use super::tint;
-use super::theme::{Fill, Filling, Palette, Theme, emu, number, on, share};
+use super::theme::{Fill, Filling, Palette, Source, Theme, emu, number, on, share};
 use crate::doc::Picture;
 use crate::doc::xml::{self, Package, attr, child, elements};
 use crate::word::geometry;
@@ -224,15 +224,16 @@ fn kind<'a>(ph: Node<'a, '_>) -> &'a str {
     }
 }
 
-/// The shape of a layer that a placeholder stands for.
-fn counterpart<'a>(layer: Option<Layer<'a>>, ph: Node, by_index: bool) -> Option<Node<'a, 'a>> {
-    let tree = path(layer?.root, &["cSld", "spTree"])?;
+/// The shape of a layer that a placeholder stands for, with the relations of that layer.
+fn counterpart<'a>(layer: Option<Layer<'a>>, ph: Node, by_index: bool) -> Option<Layer<'a>> {
+    let layer = layer?;
+    let tree = path(layer.root, &["cSld", "spTree"])?;
     let all = || tree.descendants().filter_map(|n| Some((n, placeholder(n)?)));
     let index = |p: Node| attr(p, "idx").unwrap_or("0").to_string();
     let same = |p: Node| kind(p) == kind(ph);
     let own = index(ph);
     let exact = || all().find(|(_, p)| index(*p) == own && (same(*p) || own != "0"));
-    by_index.then(exact).flatten().or_else(|| all().find(|(_, p)| same(*p))).or_else(|| all().find(|(_, p)| !by_index && kind(*p) == "body" && !matches!(kind(ph), "title" | "dt" | "ftr" | "sldNum"))).map(|f| f.0)
+    by_index.then(exact).flatten().or_else(|| all().find(|(_, p)| same(*p))).or_else(|| all().find(|(_, p)| !by_index && kind(*p) == "body" && !matches!(kind(ph), "title" | "dt" | "ftr" | "sldNum"))).map(|f| Layer { root: f.0, ..layer })
 }
 
 struct Reader<'f> {
@@ -247,8 +248,19 @@ struct Reader<'f> {
 }
 
 impl Reader<'_> {
-    fn image(&mut self, links: &Links, fill: &Fill) -> Option<usize> {
-        let path = links.parts.get(&fill.id)?;
+    /// Follows the relation of a picture from the part that states it. Without its picture, nothing is left.
+    fn settle(&self, f: Filling, links: &Links, theme: Option<&Theme>) -> Filling {
+        let Filling::Picture(p) = f else { return f };
+        let part = match &p.from {
+            Source::Here(id) => links.parts.get(id),
+            Source::Theme(id) => theme.and_then(|t| self.files.get(&t.part)).and_then(|f| f.1.parts.get(id)),
+            Source::Part(_) => return Filling::Picture(p),
+        };
+        part.map_or(Filling::Nothing, |n| Filling::Picture(Fill { from: Source::Part(n.clone()), ..p }))
+    }
+
+    fn image(&mut self, fill: &Fill) -> Option<usize> {
+        let Source::Part(path) = &fill.from else { return None };
         // The same picture may be there in several colours.
         let key = if fill.tints.is_empty() { path.clone() } else { format!("{path} {:?}", fill.tints) };
         if let Some(i) = self.loaded.get(&key) {
@@ -285,9 +297,9 @@ impl Reader<'_> {
             let Some(bg) = path(l.root, &["cSld", "bg"]) else { continue };
             let found = child(bg, "bgPr").and_then(|b| slide.filling(b, None)).or_else(|| child(bg, "bgRef").and_then(|b| slide.styled(b)));
             if let Some(f) = found {
-                back = f;
+                back = self.settle(f, l.links, theme);
                 let whole = Frame { cx: self.w / 2.0, cy: self.h / 2.0, w: self.w, h: self.h, turn: 0.0, mirror: (false, false) };
-                if let Some(w) = self.filled(&back, geometry::preset("rect", None, self.w, self.h), l.links, theme, whole.mirror) {
+                if let Some(w) = self.filled(&back, geometry::preset("rect", None, self.w, self.h), whole.mirror) {
                     parts.push(whole.part(w, None));
                 }
                 break;
@@ -329,7 +341,7 @@ impl Reader<'_> {
                 "grpSp" if groups.len() < 32 => {
                     let pr = child(n, "grpSpPr");
                     let x = pr.and_then(|p| child(p, "xfrm"));
-                    let fill = pr.and_then(|p| s.palette.filling(p, groups.last().and_then(|g| g.fill.as_ref())));
+                    let fill = pr.and_then(|p| s.palette.filling(p, groups.last().and_then(|g| g.fill.as_ref()))).map(|f| self.settle(f, s.layer.links, s.palette.theme));
                     let frame = x.and_then(Frame::read);
                     let g = |tag: &str, k: &str| x.and_then(|x| child(x, tag)).and_then(|e| emu(attr(e, k)));
                     let inner = frame.map(|f| [g("chOff", "x").unwrap_or(f.cx - f.w / 2.0), g("chOff", "y").unwrap_or(f.cy - f.h / 2.0), g("chExt", "cx").unwrap_or(f.w), g("chExt", "cy").unwrap_or(f.h)]);
@@ -347,15 +359,35 @@ impl Reader<'_> {
         }
     }
 
+    /// The background as it shows through a shape: a picture stays at its place on the slide.
+    fn behind(&self, back: &Filling, f: &Frame) -> Filling {
+        let mut back = back.clone();
+        if let Filling::Picture(p) = &mut back {
+            let (x, y) = (f.cx - f.w / 2.0, f.cy - f.h / 2.0);
+            if let Some(t) = &mut p.tile {
+                (t[2], t[3]) = (t[2] - x, t[3] - y);
+            } else {
+                // The hidden parts of the picture, before and after what the shape covers.
+                let along = |start: f32, end: f32, slide: f32, at: f32, len: f32| {
+                    let whole = slide / (1.0 - start - end).max(0.01);
+                    let first = start + at / whole;
+                    (first, 1.0 - first - len / whole)
+                };
+                let [t, r, b, l] = p.crop;
+                let ((l, r), (t, b)) = (along(l, r, self.w, x, f.w), along(t, b, self.h, y, f.h));
+                p.crop = [t, r, b, l];
+            }
+        }
+        back
+    }
+
     /// What a filling draws inside an outline.
-    fn filled(&mut self, f: &Filling, outline: Outline, links: &Links, theme: Option<&Theme>, mirror: (bool, bool)) -> Option<What> {
-        let files = self.files;
+    fn filled(&mut self, f: &Filling, outline: Outline, mirror: (bool, bool)) -> Option<What> {
         match f {
             Filling::Nothing => None,
             Filling::Paint(p) => Some(What::Shape { outline: Rc::new(outline), fill: Some(Rc::new(p.clone())), line: None }),
             Filling::Picture(p) => {
-                let links = if p.theme { &files.get(&theme?.part)?.1 } else { links };
-                let id = self.image(links, p)?;
+                let id = self.image(p)?;
                 let mut p = p.clone();
                 if let Some(t) = &mut p.tile {
                     let k = 96.0 / self.dots[id];
@@ -369,14 +401,14 @@ impl Reader<'_> {
     fn shape<'a>(&mut self, n: Node<'a, 'a>, s: &Scene<'_, 'a>, groups: &[Group]) -> Option<Part> {
         let ph = placeholder(n);
         // The shape, then those of the layout and of the master that it stands for.
-        let mut chain = vec![n];
+        let mut chain = vec![Layer { root: n, ..s.layer }];
         if let Some(ph) = ph {
             let l = counterpart(s.layers.layout, ph, true);
-            let of = l.and_then(placeholder).unwrap_or(ph);
+            let of = l.and_then(|l| placeholder(l.root)).unwrap_or(ph);
             chain.extend(l);
             chain.extend(counterpart(s.layers.master, of, false));
         }
-        let find = |names: &[&str]| chain.iter().find_map(|c| path(*c, names));
+        let find = |names: &[&str]| chain.iter().find_map(|c| path(c.root, names));
         let frame = find(&["spPr", "xfrm"]).and_then(Frame::read);
         // Text without a place is not lost.
         let lost = Frame { cx: self.w / 2.0, cy: self.h / 2.0, w: self.w * 0.9, h: self.h * 0.9, turn: 0.0, mirror: (false, false) };
@@ -392,13 +424,18 @@ impl Reader<'_> {
         }
         let group = groups.iter().rev().find_map(|g| g.fill.as_ref());
         // The shape comes first with its style, then what it stands for.
-        let own = |c: &Node| child(*c, "spPr").and_then(|p| s.palette.filling(p, group)).or_else(|| child(child(*c, "style")?, "fillRef").and_then(|f| s.palette.styled(f)));
-        let fill = if on(attr(n, "useBgFill")) { Some(s.back.clone()) } else { chain.iter().find_map(own) };
+        let own = |c: &Layer| {
+            let f = child(c.root, "spPr").and_then(|p| s.palette.filling(p, group)).or_else(|| child(child(c.root, "style")?, "fillRef").and_then(|f| s.palette.styled(f)))?;
+            Some(self.settle(f, c.links, s.palette.theme))
+        };
+        let through = on(attr(n, "useBgFill"));
+        let fill = if through { Some(self.behind(s.back, &frame)) } else { chain.iter().find_map(own) };
         let open = outline.open;
-        let mut what = fill.filter(|_| !open).and_then(|f| self.filled(&f, outline.clone(), s.layer.links, s.palette.theme, frame.mirror)).unwrap_or(What::Nothing);
+        let mirror = if through { (false, false) } else { frame.mirror };
+        let mut what = fill.filter(|_| !open).and_then(|f| self.filled(&f, outline.clone(), mirror)).unwrap_or(What::Nothing);
         // Only text boxes have their outline so far.
         if ph.is_some() || path(n, &["nvSpPr", "cNvSpPr"]).is_some_and(|c| on(attr(c, "txBox"))) {
-            let from = chain.iter().map(|c| (path(*c, &["spPr", "ln"]), path(*c, &["style", "lnRef"]))).find(|l| l.0.is_some() || l.1.is_some());
+            let from = chain.iter().map(|c| (path(c.root, &["spPr", "ln"]), path(c.root, &["style", "lnRef"]))).find(|l| l.0.is_some() || l.1.is_some());
             let edge = from.and_then(|(ln, style)| s.palette.border(ln, style));
             match &mut what {
                 What::Shape { line, .. } | What::Picture { line, .. } => *line = edge,
@@ -411,8 +448,8 @@ impl Reader<'_> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn text<'a>(&self, body: Node<'a, 'a>, chain: &[Node<'a, 'a>], ph: Option<&str>, s: &Scene<'_, 'a>, dress: Option<Node<'a, 'a>>, rect: [f32; 4], upside: bool) -> Option<Text> {
-        let props: Vec<Node> = chain.iter().filter_map(|c| path(*c, &["txBody", "bodyPr"])).collect();
+    fn text<'a>(&self, body: Node<'a, 'a>, chain: &[Layer<'a>], ph: Option<&str>, s: &Scene<'_, 'a>, dress: Option<Node<'a, 'a>>, rect: [f32; 4], upside: bool) -> Option<Text> {
+        let props: Vec<Node> = chain.iter().filter_map(|c| path(c.root, &["txBody", "bodyPr"])).collect();
         let get = |k: &str| props.iter().find_map(|p| attr(*p, k));
         let list = match ph {
             Some("title") => "titleStyle",
@@ -425,7 +462,7 @@ impl Reader<'_> {
             styles.extend(child(s.layers.presentation, "defaultTextStyle"));
         }
         let over = styles.len();
-        styles.extend(chain.iter().rev().filter_map(|c| path(*c, &["txBody", "lstStyle"])));
+        styles.extend(chain.iter().rev().filter_map(|c| path(c.root, &["txBody", "lstStyle"])));
         let fit = child(props.first().copied()?, "normAutofit");
         // The first to say how the text fits decides.
         let fits = props.iter().find_map(|p| elements(*p).find(|n| n.tag_name().name().ends_with("utofit") || n.tag_name().name() == "spAutoFit")).is_some_and(|n| n.tag_name().name() == "normAutofit");
@@ -464,6 +501,7 @@ impl Reader<'_> {
                 _ => VAlign::Top,
             },
             turned,
+            spin: number(get("rot")).unwrap_or(0.0) / 60000.0 % 360.0,
             columns: (columns, edge("spcCol", 0.0).max(0.0)),
             fit: fits.then(|| (shrink, Default::default())),
         })
@@ -476,11 +514,12 @@ impl Reader<'_> {
             && let Some(ph) = placeholder(n)
         {
             let l = counterpart(s.layers.layout, ph, true);
-            x = l.or_else(|| counterpart(s.layers.master, ph, false)).and_then(|l| path(l, &["spPr", "xfrm"])).and_then(Frame::read);
+            x = l.or_else(|| counterpart(s.layers.master, ph, false)).and_then(|l| path(l.root, &["spPr", "xfrm"])).and_then(Frame::read);
         }
         let frame = groups.iter().rev().fold(x?, |f, g| f.out_of(g));
         let fill = Fill { tile: None, ..s.palette.picture(child(n, "blipFill")?)? };
-        let id = self.image(s.layer.links, &fill)?;
+        let Filling::Picture(fill) = self.settle(Filling::Picture(fill), s.layer.links, None) else { return None };
+        let id = self.image(&fill)?;
         let geo = pr.and_then(|p| child(p, "prstGeom"));
         let mut outline = pr
             .and_then(|p| child(p, "custGeom"))
@@ -545,7 +584,7 @@ impl Reader<'_> {
             Some("vert" | "eaVert") => 90.0,
             _ => 0.0,
         };
-        (!items.is_empty()).then(|| Text { items, inset: [edge("marT", 3.6), edge("marR", 7.2), edge("marB", 3.6), edge("marL", 7.2)], valign, turned, columns: (1, 0.0), fit: None })
+        (!items.is_empty()).then(|| Text { items, inset: [edge("marT", 3.6), edge("marR", 7.2), edge("marB", 3.6), edge("marL", 7.2)], valign, turned, spin: 0.0, columns: (1, 0.0), fit: None })
     }
 }
 

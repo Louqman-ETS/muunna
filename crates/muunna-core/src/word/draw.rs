@@ -332,11 +332,15 @@ impl Pen<'_> {
     }
 
     fn text(&mut self, s: &mut Surface, t: &TextOp, dx: f32, dy: f32) {
+        if t.opacity <= 0.0 {
+            return;
+        }
         let Some(font) = self.font(t.face) else { return };
         let f = &self.fonts.faces[t.face];
         let glyphs: Vec<KrillaGlyph> = t.glyphs.iter().map(|g: &Glyph| KrillaGlyph::new(GlyphId::new(g.id as u32), g.adv, g.dx, g.dy, 0.0, g.from as usize..g.to as usize, None)).collect();
-        s.set_fill(fill(t.color));
-        s.set_stroke(if f.embolden { stroke(t.size / 32.0, t.color, BorderKind::Single) } else { None });
+        let faded = opacity(t.opacity);
+        s.set_fill(fill(t.color).map(|c| Fill { opacity: faded, ..c }));
+        s.set_stroke(if f.embolden { stroke(t.size / 32.0, t.color, BorderKind::Single).map(|c| Stroke { opacity: faded, ..c }) } else { None });
         let (x, y) = (t.x + dx, t.y + dy);
         if f.slant || (t.scale - 1.0).abs() > 0.001 {
             s.push_transform(&Transform::from_row(t.scale, 0.0, if f.slant { -0.21 } else { 0.0 }, 1.0, x, y));

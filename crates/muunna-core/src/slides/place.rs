@@ -45,6 +45,8 @@ pub struct Text {
     pub valign: VAlign,
     /// Degrees that the text turns inside its shape.
     pub turned: f32,
+    /// Degrees that it turns once laid out, in the middle of its box.
+    pub spin: f32,
     /// How many columns, and the room between them.
     pub columns: (usize, f32),
     /// Text that PowerPoint makes smaller until it stands in its box: how much it already did, and the next steps.
@@ -183,7 +185,7 @@ fn tiles(doc: &Doc, id: usize, [sx, sy, tx, ty]: [f32; 4], x: f32, y: f32, w: f3
 }
 
 fn text<'d>(eng: &mut Engine<'d>, t: &'d Text, x: f32, y: f32, w: f32, h: f32, out: &mut Vec<Op>) {
-    if t.turned == 0.0 {
+    if t.turned == 0.0 && t.spin == 0.0 {
         return straight(eng, t, t.inset, x, y, w, h, out);
     }
     let i = t.inset;
@@ -193,7 +195,7 @@ fn text<'d>(eng: &mut Engine<'d>, t: &'d Text, x: f32, y: f32, w: f32, h: f32, o
         270 => straight(eng, t, [i[3], i[0], i[1], i[2]], -h / 2.0, -w / 2.0, h, w, &mut own),
         _ => straight(eng, t, i, -w / 2.0, -h / 2.0, w, h, &mut own),
     }
-    out.push(Op::Turn { ops: Rc::new(own), x: x + w / 2.0, y: y + h / 2.0, angle: t.turned });
+    out.push(Op::Turn { ops: Rc::new(own), x: x + w / 2.0, y: y + h / 2.0, angle: t.turned + t.spin });
 }
 
 #[allow(clippy::too_many_arguments)]

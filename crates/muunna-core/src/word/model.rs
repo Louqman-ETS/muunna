@@ -247,6 +247,8 @@ pub struct RunFmt {
     pub strike: bool,
     pub double_strike: bool,
     pub color: Option<Rgb>,
+    /// From 0, which leaves the place of the text empty, to 1.
+    pub opacity: f32,
     pub back: Option<Rgb>,
     pub sup: bool,
     pub sub: bool,
@@ -278,6 +280,7 @@ impl Default for RunFmt {
             strike: false,
             double_strike: false,
             color: None,
+            opacity: 1.0,
             back: None,
             sup: false,
             sub: false,

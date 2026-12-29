@@ -26,7 +26,9 @@ pub fn to_pdf(data: Vec<u8>) -> Result<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
+    use super::place::What;
     use crate::doc::xml::{Package, PackageWriter};
+    use crate::word::model::{Item, Kind};
     use std::sync::Mutex;
 
     const DECK: &[u8] = include_bytes!("../../../../samples/slides.pptx");
@@ -41,6 +43,37 @@ mod tests {
         })
         .unwrap();
         out.into_inner().unwrap()
+    }
+
+    fn parts() -> Vec<(String, Vec<u8>)> {
+        let mut whole = Package::open(DECK.to_vec()).unwrap();
+        let names: Vec<String> = zip::ZipArchive::new(std::io::Cursor::new(DECK)).unwrap().file_names().filter_map(|n| Some(n.ok()?.into_owned())).collect();
+        names.into_iter().filter_map(|n| Some((n.clone(), whole.bytes(&n)?))).collect()
+    }
+
+    fn pack<'a>(parts: impl Iterator<Item = (&'a str, Vec<u8>)>) -> Vec<u8> {
+        let mut out = PackageWriter::new();
+        for (n, d) in parts {
+            out.add(n, &d).unwrap();
+        }
+        out.finish().unwrap()
+    }
+
+    /// The sample with some words of its parts changed, and new pictures of one line, named by their width.
+    fn altered(changes: &[(&str, &str, &str)], pictures: &[u32]) -> Vec<u8> {
+        let mut parts = parts();
+        for (part, from, to) in changes {
+            let (_, d) = parts.iter_mut().find(|p| p.0.ends_with(part)).unwrap();
+            let text = String::from_utf8(d.clone()).unwrap();
+            assert!(text.contains(from), "{from} in {part}");
+            *d = text.replacen(from, to, 1).into_bytes();
+        }
+        for w in pictures {
+            let mut png = std::io::Cursor::new(Vec::new());
+            image::RgbImage::new(*w, 1).write_to(&mut png, image::ImageFormat::Png).unwrap();
+            parts.push((format!("ppt/media/{w}.png"), png.into_inner()));
+        }
+        pack(parts.iter().map(|(n, d)| (n.as_str(), d.clone())))
     }
 
     #[test]
@@ -72,18 +105,8 @@ mod tests {
 
     #[test]
     fn damaged_files_are_read_as_far_as_possible() {
-        let mut whole = Package::open(DECK.to_vec()).unwrap();
-        let names: Vec<String> = zip::ZipArchive::new(std::io::Cursor::new(DECK)).unwrap().file_names().filter_map(|n| Some(n.ok()?.into_owned())).collect();
-        let parts: Vec<(String, Vec<u8>)> = names.into_iter().filter_map(|n| Some((n.clone(), whole.bytes(&n)?))).collect();
-        let with = |change: &dyn Fn(&str, &[u8]) -> Option<Vec<u8>>| {
-            let mut out = PackageWriter::new();
-            for (n, d) in &parts {
-                if let Some(d) = change(n, d) {
-                    out.add(n, &d).unwrap();
-                }
-            }
-            out.finish().unwrap()
-        };
+        let parts = parts();
+        let with = |change: &dyn Fn(&str, &[u8]) -> Option<Vec<u8>>| pack(parts.iter().filter_map(|(n, d)| Some((n.as_str(), change(n, d)?))));
         let work = |data: Vec<u8>| super::read::read(data).map(|(doc, sheets)| super::place::run(&doc, &sheets).0.len());
         for gone in ["theme/theme1.xml", "slideMasters/slideMaster1.xml", "slideLayouts/slideLayout2.xml", "media/image1.png", "slides/_rels/slide2.xml.rels"] {
             assert!(parts.iter().any(|p| p.0.ends_with(gone)), "{gone}");
@@ -97,5 +120,81 @@ mod tests {
             let _ = work(odd);
         }
         assert!(super::to_pdf(b"not a presentation".to_vec()).is_err());
+    }
+
+    #[test]
+    fn a_paragraph_dresses_its_runs() {
+        let own = r#"<a:p><a:pPr><a:defRPr sz="4000" b="1"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></a:defRPr></a:pPr><a:r><a:t>all</a:t></a:r><a:r><a:rPr sz="1200"><a:solidFill><a:srgbClr val="00FF00"/></a:solidFill></a:rPr><a:t>some</a:t></a:r></a:p><a:p><a:r><a:t>none"#;
+        let (_, sheets) = super::read::read(altered(&[("slides/slide1.xml", "<a:p><a:r><a:t>What we saw, and what we ate", own)], &[])).unwrap();
+        let text = sheets[0].parts.iter().filter_map(|p| p.text.as_ref()).last().unwrap();
+        let runs: Vec<_> = text.items.iter().flat_map(|i| if let Item::Para(p) = i { p.runs.as_slice() } else { &[] }).collect();
+        let look = |i: usize, want: &str| {
+            assert!(matches!(&runs[i].kind, Kind::Text(t) if t == want));
+            (runs[i].fmt.size, runs[i].fmt.bold, runs[i].fmt.color)
+        };
+        assert_eq!(look(0, "all"), (40.0, true, Some([255, 0, 0])), "the paragraph speaks for a run without words of its own");
+        assert_eq!(look(1, "some"), (12.0, true, Some([0, 255, 0])), "a run has the last word");
+        assert_ne!(look(2, "none").2, Some([255, 0, 0]), "the next paragraph keeps the look of its place");
+    }
+
+    #[test]
+    fn a_picture_is_named_by_the_part_that_states_it() {
+        let link = |w: u32| format!(r#"<Relationship Id="rId77" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/{w}.png"/></Relationships>"#);
+        let fill = r#"<a:blipFill><a:blip r:embed="rId77"/><a:stretch><a:fillRect/></a:stretch></a:blipFill>"#;
+        let back = format!("<p:bgPr>{fill}<a:effectLst/></p:bgPr>");
+        let see = r#"<p:sp useBgFill="1"><p:nvSpPr><p:cNvPr id="9" name=""/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="12700" cy="12700"/></a:xfrm></p:spPr></p:sp></p:spTree>"#;
+        let (layout, slide) = (link(7), link(5));
+        let title = r#"<a:ext cx="8890000" cy="1651000"/></a:xfrm>"#;
+        let shape = format!("{title}{fill}");
+        let plain = r#"<p:bgPr><a:solidFill><a:schemeClr val="tx2"/></a:solidFill><a:effectLst/></p:bgPr>"#;
+        let of_layout = [("slideLayouts/_rels/slideLayout1.xml.rels", "</Relationships>", layout.as_str()), ("slides/slide1.xml", "</p:spTree>", see)];
+        let same_name = ("slides/_rels/slide1.xml.rels", "</Relationships>", slide.as_str());
+        for collide in [false, true] {
+            for (from, to, seen) in [(title, &shape, 1), (plain, &back, 2)] {
+                let mut changes = of_layout.to_vec();
+                changes.push(("slideLayouts/slideLayout1.xml", from, to));
+                changes.extend(collide.then_some(same_name));
+                let (doc, sheets) = super::read::read(altered(&changes, &[5, 7])).unwrap();
+                let widths: Vec<u32> = sheets[0].parts.iter().filter_map(|p| if let What::Picture { id, .. } = p.what { Some(doc.images[id].width) } else { None }).collect();
+                assert_eq!(widths, vec![7; seen], "the slide has a picture of the same name: {collide}");
+                if let Some(What::Picture { fill, .. }) = sheets[0].parts.last().map(|p| &p.what) {
+                    // One point of the slide, in its first corner.
+                    let [t, r, b, l] = fill.crop;
+                    assert!(t.abs() < 1e-4 && l.abs() < 1e-4 && (r - 959.0 / 960.0).abs() < 1e-4 && (b - 539.0 / 540.0).abs() < 1e-4, "{:?}", fill.crop);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn text_fades_and_turns_in_its_box() {
+        let boxed = |x: u32, y: u32, body: &str, look: &str| {
+            let (x, y) = (x * 12700, y * 12700);
+            format!(
+                r#"<p:sp><p:nvSpPr><p:cNvPr id="9" name=""/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="{x}" y="{y}"/><a:ext cx="1524000" cy="1524000"/></a:xfrm></p:spPr><p:txBody><a:bodyPr anchor="ctr"{body}/><a:p><a:pPr algn="ctr"/><a:r><a:rPr sz="2400" b="1">{look}</a:rPr><a:t>HHHH</a:t></a:r></a:p></p:txBody></p:sp>"#
+            )
+        };
+        let red = |a: u32| format!(r#"<a:solidFill><a:srgbClr val="FF0000"><a:alpha val="{a}"/></a:srgbClr></a:solidFill>"#);
+        let hollow = format!("<a:ln>{}</a:ln><a:noFill/>", red(100_000));
+        let looks = ["<a:noFill/>".to_string(), red(0), red(50_000), red(100_000), hollow];
+        let mut shapes: String = looks.iter().enumerate().map(|(i, l)| boxed(20 + 180 * i as u32, 420, "", l)).collect();
+        for (i, body) in ["", r#" rot="5400000""#, r#" rot="5400000" vert="vert""#].iter().enumerate() {
+            shapes += &boxed(20 + 180 * i as u32, 20, body, &red(100_000));
+        }
+        let page = draw(super::to_pdf(altered(&[("slides/slide1.xml", "</p:spTree>", &format!("{shapes}</p:spTree>"))], &[])).unwrap()).swap_remove(0);
+        // The strongest red of a box, then how wide and how high its ink is.
+        let ink = |x: u32, y: u32| {
+            let list: Vec<_> = page.enumerate_pixels().filter(|(a, b, p)| (x..x + 120).contains(a) && (y..y + 120).contains(b) && p.0[0] > 60).map(|(a, b, p)| (p.0[0], a, b)).collect();
+            let long = |k: fn(&(u8, u32, u32)) -> u32| list.iter().map(k).max().unwrap_or(0) - list.iter().map(k).min().unwrap_or(0);
+            (list.iter().map(|p| p.0).max().unwrap_or(0), long(|p| p.1), long(|p| p.2))
+        };
+        let seen: Vec<u8> = (0..5).map(|i| ink(20 + 180 * i, 420).0).collect();
+        assert_eq!(seen[..2], [0, 0], "text without a fill, or with a clear one, does not show");
+        assert!((120..150).contains(&seen[2]), "half of the red over the dark background: {}", seen[2]);
+        assert!(seen[3] > 240 && seen[4] > 240, "opaque text, and letters that are only an outline: {seen:?}");
+        let (flat, side, over) = (ink(20, 20), ink(200, 20), ink(380, 20));
+        assert!(flat.1 > 2 * flat.2, "text along its box: {flat:?}");
+        assert!(side.2 > 2 * side.1 && side.2.abs_diff(flat.1) < 3, "turned by a quarter: {side:?}");
+        assert!(over.1 > 2 * over.2, "turned once more by its direction: {over:?}");
     }
 }

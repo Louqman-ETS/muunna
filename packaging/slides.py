@@ -55,7 +55,7 @@ def compare(muunna, deck, folder):
     shutil.rmtree(folder / "profile", ignore_errors=True)
     if not (folder / "office/deck.pdf").exists():
         return deck, None, "LibreOffice cannot read it"
-    # Without a path to LibreOffice, Muunna draws the slides itself.
+    # Without a path to LibreOffice nor one beside it, Muunna draws the slides itself.
     made = subprocess.run([muunna, copy, "--to", "pdf", "-o", folder / "muunna.pdf"], env={"PATH": "/none"}, capture_output=True, text=True, timeout=300)
     if made.returncode:
         return deck, None, "Muunna: " + made.stderr.strip()
@@ -71,8 +71,12 @@ def main():
     a = p.parse_args()
     decks = [f for d in a.decks for f in (sorted(d.rglob("*.pptx")) if d.is_dir() else [d])]
     root = a.keep or Path(tempfile.mkdtemp())
+    root.mkdir(parents=True, exist_ok=True)
+    alone = root.resolve() / "alone"
+    alone.mkdir()
+    muunna = shutil.copy(a.muunna.resolve(), alone)
     with ThreadPoolExecutor() as pool:
-        done = list(pool.map(lambda i: compare(a.muunna.resolve(), decks[i], root.resolve() / str(i)), range(len(decks))))
+        done = list(pool.map(lambda i: compare(muunna, decks[i], root.resolve() / str(i)), range(len(decks))))
     if not a.keep:
         shutil.rmtree(root)
     for deck, scores, note in done:

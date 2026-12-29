@@ -113,8 +113,8 @@ impl Setting<'_, '_> {
 
     fn dress(&self, s: &mut Style) {
         let Some(f) = self.shape else { return };
-        if let Some((c, _)) = self.palette.inside(f) {
-            s.run.color = Some(c);
+        if let Some((c, a)) = self.palette.inside(f) {
+            (s.run.color, s.run.opacity) = (Some(c), a);
         }
         let name = if attr(f, "idx") == Some("major") { "+mj-lt" } else { "+mn-lt" };
         if let Some(f) = self.palette.theme.and_then(|t| t.font(name)) {
@@ -217,11 +217,17 @@ impl Setting<'_, '_> {
         match self.palette.filling(n, None) {
             Some(super::theme::Filling::Paint(p)) => {
                 use crate::word::model::Paint;
-                f.color = Some(match p {
-                    Paint::Flat(c, _) => c,
-                    Paint::Blend(_, s) | Paint::Round(_, s) => s[s.len() / 2].1,
-                });
+                let (c, a) = match p {
+                    Paint::Flat(c, a) => (c, a),
+                    Paint::Blend(_, s) | Paint::Round(_, s) => (s[s.len() / 2].1, s[s.len() / 2].2),
+                };
+                (f.color, f.opacity) = (Some(c), a);
             }
+            // Letters that are only an outline take its colour, for they show.
+            Some(super::theme::Filling::Nothing) => match child(n, "ln").and_then(|l| self.palette.filling(l, None)) {
+                Some(super::theme::Filling::Paint(crate::word::model::Paint::Flat(c, a))) => (f.color, f.opacity) = (Some(c), a),
+                _ => f.opacity = 0.0,
+            },
             Some(_) | None => {}
         }
         if let Some((c, _)) = child(n, "highlight").and_then(|h| self.palette.inside(h)) {
@@ -267,6 +273,9 @@ impl Setting<'_, '_> {
             let mut s = self.base(level);
             if let Some(n) = ppr {
                 self.paragraph(n, &mut s);
+                if let Some(r) = child(n, "defRPr") {
+                    self.run(r, &mut s.run);
+                }
             }
             let runs = self.runs(*p, &s.run);
             filled |= runs.iter().any(|r| matches!(&r.kind, Kind::Text(t) if !t.trim().is_empty()));
@@ -344,8 +353,8 @@ impl Setting<'_, '_> {
         if let Some(b) = &s.bullet.font {
             f.font = b.clone();
         }
-        if let Some((c, _)) = s.bullet.color.filter(|_| self.color.is_none()) {
-            f.color = Some(c);
+        if let Some((c, a)) = s.bullet.color.filter(|_| self.color.is_none()) {
+            (f.color, f.opacity) = (Some(c), a);
         }
         let text = symbols(&text, &mut f);
         f.cs_size = f.size;
@@ -369,7 +378,9 @@ impl Setting<'_, '_> {
             if link.is_some() {
                 // Unless told otherwise, a link has its own colour.
                 if !click.is_some_and(|h| h.descendants().any(|n| n.tag_name().name() == "hlinkClr" && attr(n, "val") == Some("tx"))) {
-                    f.color = self.palette.scheme("hlink").or(f.color);
+                    if let Some(c) = self.palette.scheme("hlink") {
+                        (f.color, f.opacity) = (Some(c), 1.0);
+                    }
                 }
                 f.under = f.under.or(Some((Under::Single, None)));
             }

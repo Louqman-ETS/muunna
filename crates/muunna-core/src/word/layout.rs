@@ -36,6 +36,7 @@ pub struct TextOp {
     /// Horizontal scale.
     pub scale: f32,
     pub color: Rgb,
+    pub opacity: f32,
     pub text: String,
     pub glyphs: Vec<Glyph>,
 }
@@ -1661,13 +1662,13 @@ impl<'e, 'd> Flow<'e, 'd> {
                     let color = pc.fmt.color.unwrap_or_else(|| contrast(pc.fmt.back.or(f.shade)));
                     let y = base - pc.raise;
                     let fits = text.as_ref().is_some_and(|t| {
-                        t.face == pc.face && t.size == pc.size && t.scale == pc.fmt.scale && t.color == color && close(t.y, y) && close(pen, x) && pc.level % 2 == 0
+                        t.face == pc.face && t.size == pc.size && t.scale == pc.fmt.scale && t.color == color && t.opacity == pc.fmt.opacity && close(t.y, y) && close(pen, x) && pc.level % 2 == 0
                     });
                     if !fits {
                         if let Some(t) = text.take() {
                             over.push(Op::Text(t));
                         }
-                        text = Some(TextOp { x, y, face: pc.face, size: pc.size, scale: pc.fmt.scale, color, text: String::new(), glyphs: Vec::new() });
+                        text = Some(TextOp { x, y, face: pc.face, size: pc.size, scale: pc.fmt.scale, color, opacity: pc.fmt.opacity, text: String::new(), glyphs: Vec::new() });
                     }
                     let t = text.as_mut().unwrap();
                     let from = t.text.len() as u32;
@@ -1690,7 +1691,7 @@ impl<'e, 'd> Flow<'e, 'd> {
                             let from = ((x + step * 0.5) / step).ceil() * step;
                             let n = ((x + w - from) / step).floor().max(0.0) as usize;
                             if n > 0 {
-                                let mut t = TextOp { x: from, y: base, face: pc.face, size: pc.size, scale: 1.0, color: pc.fmt.color.unwrap_or([0; 3]), text: String::new(), glyphs: Vec::new() };
+                                let mut t = TextOp { x: from, y: base, face: pc.face, size: pc.size, scale: 1.0, color: pc.fmt.color.unwrap_or([0; 3]), opacity: pc.fmt.opacity, text: String::new(), glyphs: Vec::new() };
                                 for _ in 0..n {
                                     let from = t.text.len() as u32;
                                     t.text.push(c);
@@ -1748,7 +1749,7 @@ fn contrast(back: Option<Rgb>) -> Rgb {
 fn alike(a: &Piece, b: &Piece) -> bool {
     let (x, y) = (&a.fmt, &b.fmt);
     Rc::ptr_eq(x, y) && a.link == b.link
-        || x.under == y.under && x.strike == y.strike && x.double_strike == y.double_strike && x.back == y.back && x.border == y.border && x.color == y.color && x.size == y.size && a.link == b.link && a.raise == b.raise
+        || x.under == y.under && x.strike == y.strike && x.double_strike == y.double_strike && x.back == y.back && x.border == y.border && x.color == y.color && x.opacity == y.opacity && x.size == y.size && a.link == b.link && a.raise == b.raise
 }
 
 /// Underlines, strokes, highlights, frames and links of a piece of text.
@@ -1762,11 +1763,12 @@ fn decorate(eng: &Engine, p: &Piece, a: f32, b: f32, base: f32, top: f32, height
         let (y0, y1) = ((base - face.up * z).max(top), (base + face.down * z).min(top + height));
         back.push(Op::Rect { x: a, y: y0, w: b - a, h: y1 - y0, color: c });
     }
+    let mut marks = Vec::new();
     if let Some((kind, c)) = f.under {
         let w = face.under.1 * z;
         let y = base - face.under.0 * z;
         let color = c.unwrap_or(color);
-        let mut line = |y: f32, width: f32, kind| ops.push(Op::Line { a: (a, y), b: (b, y), width, color, kind });
+        let mut line = |y: f32, width: f32, kind| marks.push(Op::Line { a: (a, y), b: (b, y), width, color, kind });
         match kind {
             Under::Double => {
                 line(y, w * 0.8, BorderKind::Single);
@@ -1781,13 +1783,18 @@ fn decorate(eng: &Engine, p: &Piece, a: f32, b: f32, base: f32, top: f32, height
     if f.strike || f.double_strike {
         let w = face.strike.1 * z;
         let y = base - p.raise - face.strike.0 * p.size;
-        let mut line = |y: f32| ops.push(Op::Line { a: (a, y), b: (b, y), width: w, color, kind: BorderKind::Single });
+        let mut line = |y: f32| marks.push(Op::Line { a: (a, y), b: (b, y), width: w, color, kind: BorderKind::Single });
         if f.double_strike {
             line(y - w);
             line(y + w);
         } else {
             line(y);
         }
+    }
+    if f.opacity >= 1.0 {
+        ops.append(&mut marks);
+    } else if f.opacity > 0.0 && !marks.is_empty() {
+        ops.push(Op::Within { ops: Rc::new(marks), x: 0.0, y: 0.0, clip: None, mirror: (false, false), opacity: f.opacity });
     }
     if let Some(e) = f.border {
         let (y0, y1) = (base - face.up * z - e.space, base + face.down * z + e.space);
