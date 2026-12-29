@@ -139,6 +139,57 @@ words=$(tr '\n\f' '  ' < /tmp/fusion.txt); echo "      $words"
 check "in the order chosen" bash -c "echo '$words' | grep -q 'premier.*second.*dernier'"
 osascript -e 'tell application "Muunna" to quit' ; killall Muunna 2>/dev/null
 
+echo "--- long work from the menu"
+# FFmpeg makes work that lasts. Installed this late, nothing above sees it.
+command -v ffmpeg >/dev/null || brew install --quiet ffmpeg 2>&1 | tail -2
+slow=$HOME/long; mkdir -p "$slow"
+ffmpeg -v error -y -f lavfi -i testsrc2=s=1920x1080:r=30:d=60 -c:v libx264 -preset ultrafast "$slow/film.mp4"
+check "a long video to try" test -f "$slow/film.mp4"
+ask() { local to=$1; shift; open "$(python3 -c "import sys,urllib.parse as u; print('muunna://convert?to='+sys.argv[1]+'&'+'&'.join('file='+u.quote(f) for f in sys.argv[2:]))" "$to" "$@")"; }
+windows() { local n; n=$(ui 'get count of windows'); case $n in ''|*[!0-9]*) n=0;; esac; echo "$n"; }
+shown() { [ "$(windows)" -gt 0 ]; }
+hidden() { [ "$(windows)" = 0 ]; }
+gone() { ! pgrep -x "$1" >/dev/null; }
+made() { find "$slow" -name "$1" | wc -l | tr -d ' '; }
+
+cp samples/guide.md "$slow/"
+seen=0; ask pdf "$slow/guide.md"
+for _ in $(seq 20); do seen=$((seen + $(windows))); sleep 0.2; done
+check "a small file has no window (seen: $seen)" [ "$seen $(made 'guide*.pdf')" = "0 1" ]
+check "and the app leaves" wait_for gone Muunna
+
+ask webm "$slow/film.mp4"
+check "a long video opens a window" wait_for shown
+check "with its name" bash -c "osascript -e 'tell application \"System Events\" to tell process \"Muunna\" to get value of every static text of table 1 of scroll area 1 of window 1' -e 'tell application \"System Events\" to tell process \"Muunna\" to get entire contents of window 1' 2>&1 | grep -q film.mp4"
+sleep 1
+shot long-video
+echo "      FFmpeg runs $(pgrep -x ffmpeg | wc -l) times"
+ui 'click button "Annuler" of window 1' >/dev/null
+check "Cancel stops it" wait_for gone ffmpeg
+sleep 1
+shot long-cancelled
+check "and leaves nothing behind" [ "$(made '*.webm')$(made '*.part')" = 00 ]
+killall Muunna ffmpeg 2>/dev/null; sleep 1; rm -f "$slow"/*.webm "$slow"/.*.part
+
+# Closed by habit, the window does not take the work with it.
+ask mkv "$slow/film.mp4"
+wait_for shown
+ui 'click (first button of window 1 whose subrole is "AXCloseButton")' >/dev/null
+check "the window can be closed before the end" [ "$(sleep 1; windows) $(made film.mkv)" = "0 0" ]
+check "then the app leaves" bash -c 'for _ in $(seq 450); do pgrep -x Muunna >/dev/null || exit 0; sleep 0.2; done; exit 1'
+check "with the video made, once" [ "$(made '*.mkv')" = 1 ]
+
+ffmpeg -v error -y -f lavfi -i "testsrc2=s=3000x2000:r=1:d=30,noise=alls=30:allf=t" "$slow/photo%02d.png"
+ask webp "$slow"/photo*.png
+check "a batch opens a window" wait_for shown
+sleep 1
+shot long-batch
+all() { [ "$(made 'photo*.webp')" -ge 30 ]; }
+wait_for all; sleep 2
+check "each file gives one result ($(made 'photo*.webp'))" [ "$(made 'photo*.webp')" = 30 ]
+shot long-batch-done
+osascript -e 'tell application "Muunna" to quit'; killall Muunna 2>/dev/null; sleep 1
+
 echo "--- right-click for real"
 open -R "$dir/guide.md"
 sleep 2
