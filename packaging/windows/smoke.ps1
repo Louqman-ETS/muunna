@@ -90,6 +90,43 @@ Start-Sleep 2
 Shot 'window-done'
 Get-Process Muunna -ErrorAction Ignore | Stop-Process -Force
 
+'--- the button that starts is whole'
+# The narrowest bar has the longest words: the text size of Windows, the language and the folder are those of the user.
+$scale = 'HKCU:\Software\Microsoft\Accessibility'
+$kept = "$env:LOCALAPPDATA\Muunna\folder.txt"
+$long = "$env:PUBLIC\Factures et relevés de la maison pour toute une année"
+New-Item -ItemType Directory $long -Force | Out-Null
+if (-not (Test-Path $scale)) { New-Item $scale -Force | Out-Null }
+$usual = 0
+foreach ($c in @('fr-CA', 100, ''), @('en-US', 100, ''), @('fr-CA', 100, $long), @('en-US', 100, $long), @('fr-CA', 150, ''), @('en-US', 150, ''), @('fr-CA', 150, $long), @('en-US', 150, $long)) {
+    $tag, $size, $folder = $c
+    $case = "$($tag.Substring(0, 2))-$size$(if ($folder) { '-folder' })"
+    try {
+        Set-Culture $tag
+        Set-ItemProperty $scale TextScaleFactor $size -Type DWord
+        if ($folder) { [IO.File]::WriteAllText($kept, $folder) } else { Remove-Item $kept -ErrorAction Ignore }
+        Start-Process $app "`"$dir\photo.png`" `"$dir\guide.md`" `"$dir\rapport.docx`""
+        $word = if ($tag -eq 'fr-CA') { 'Convertir' } else { 'Convert' }
+        $is = { param($p, $v) New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::"${p}Property"), $v }
+        $test = New-Object Windows.Automation.AndCondition (& $is 'Name' $word), (& $is 'ClassName' 'Button')
+        [void](WaitFor { $script:go = [Windows.Automation.AutomationElement]::RootElement.FindFirst('Descendants', $test); $script:go })
+        Start-Sleep 1
+        $win = [Windows.Automation.AutomationElement]::RootElement.FindFirst('Children', (& $is 'Name' 'Muunna')).Current.BoundingRectangle
+        $b = $go.Current.BoundingRectangle
+        $t = $go.FindFirst('Descendants', (& $is 'ClassName' 'TextBlock')).Current.BoundingRectangle
+        if (-not $usual) { $usual = $t.Height }
+        Check "$case, the text has its size ($($t.Height))" ($t.Height -ge $usual * $size / 100 * 0.9)
+        # A button that is cut off has less room after its word than before.
+        $before = $t.Left - $b.Left; $after = $b.Right - $t.Right
+        Check "$case, window of $($win.Width), $before before the word and $after after" ($before -gt 5 -and [Math]::Abs($before - $after) -le 2 -and $b.Right -lt $win.Right - 15)
+        Shot "bar-$case"
+    } catch { Check "${case}: $_" $false }
+    Get-Process Muunna -ErrorAction Ignore | Stop-Process -Force
+}
+Remove-ItemProperty $scale TextScaleFactor -ErrorAction Ignore
+Remove-Item $kept -ErrorAction Ignore
+Set-Culture $lang
+
 '--- a video opens the window'
 Start-Process $app "--compress `"$dir\film.mp4`""
 try {
