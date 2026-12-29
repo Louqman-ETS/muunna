@@ -5,9 +5,11 @@ Set-Location "$PSScriptRoot\..\.."
 $dir = (Resolve-Path dist\Muunna).Path
 $app = "$dir\Muunna.exe"
 $folder = "$env:LOCALAPPDATA\Muunna\updates"
-Copy-Item "$env:SystemRoot\System32\where.exe" dist\setup.exe
-Copy-Item dist\setup.exe "$dir\unins000.exe"
-Start-Process python "packaging\update-server.py 8127 `"$((Resolve-Path dist\setup.exe).Path)`"" -NoNewWindow -RedirectStandardOutput dist\server.txt
+New-Item -ItemType Directory dist\fake -Force | Out-Null
+$setup = "$((Resolve-Path dist\fake).Path)\Muunna-9.9.9-windows.exe"
+Copy-Item "$env:SystemRoot\System32\where.exe" $setup
+Copy-Item $setup "$dir\unins000.exe"
+Start-Process python "packaging\update-server.py 8127 `"$setup`"" -NoNewWindow -RedirectStandardOutput dist\server.txt
 Start-Sleep 2
 $stuck = @{ before = 0; after = 0 }; $n = @{ before = 0; after = 0 }
 $end = (Get-Date).AddMinutes(14)
