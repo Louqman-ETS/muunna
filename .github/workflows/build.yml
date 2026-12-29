@@ -75,6 +75,10 @@ jobs:
       - run: ./packaging/windows/smoke.ps1
         shell: powershell
         timeout-minutes: 8
+      - if: ${{ !inputs.quick }}
+        run: ./packaging/windows/ffmpeg.ps1
+        shell: powershell
+        timeout-minutes: 10
       - run: |
           cargo test --release --locked -p muunna-app --lib -- --ignored follows_github
           ./packaging/windows/update.ps1
@@ -177,6 +181,9 @@ jobs:
           path: dist/Muunna-*-macos.dmg
       - run: ./packaging/macos/smoke.sh
         timeout-minutes: 8
+      - if: ${{ !inputs.quick }}
+        run: ./packaging/macos/ffmpeg.sh
+        timeout-minutes: 12
       - run: ./packaging/macos/update.sh
         timeout-minutes: 18
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
