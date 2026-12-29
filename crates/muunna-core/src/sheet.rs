@@ -103,6 +103,19 @@ pub fn read(path: &Path, from: Format) -> Result<Vec<Sheet>> {
     }
 }
 
+/// The charts of a workbook, none of which is read.
+pub(crate) fn charts(path: &Path, from: Format) -> usize {
+    let zip = || zip::ZipArchive::new(std::fs::File::open(path).ok()?).ok();
+    match from {
+        Format::Xlsx | Format::Xlsb => zip().map_or(0, |z| z.file_names().flatten().filter(|n| n.starts_with("xl/charts/chart") && n.ends_with(".xml")).count()),
+        Format::Ods => {
+            let list = zip().and_then(|mut z| std::io::read_to_string(std::io::Read::take(z.by_name("META-INF/manifest.xml").ok()?, crate::MAX_ENTRY)).ok()).unwrap_or_default();
+            list.matches("\"application/vnd.oasis.opendocument.chart\"").count()
+        }
+        _ => 0,
+    }
+}
+
 fn read_csv(path: &Path, from: Format) -> Result<Sheet> {
     let text = crate::doc::text::decode(&std::fs::read(path)?);
     let delim = if from == Format::Tsv { b'\t' } else { separator(&text) };

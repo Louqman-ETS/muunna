@@ -22,6 +22,8 @@ pub struct Doc {
     pub add_up: bool,
     /// Word left marks where its own pages ended.
     pub hints: bool,
+    /// What the reader could not bring here.
+    pub lost: crate::Lost,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]

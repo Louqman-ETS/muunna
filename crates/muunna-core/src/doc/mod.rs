@@ -20,6 +20,8 @@ pub struct Document {
     pub meta: Meta,
     pub blocks: Vec<Block>,
     pub images: Vec<Picture>,
+    /// What the reader could not bring here.
+    pub lost: crate::Lost,
 }
 
 #[derive(Clone, Debug, Default)]

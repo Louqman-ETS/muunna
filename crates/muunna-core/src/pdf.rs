@@ -277,6 +277,7 @@ pub fn read(data: Vec<u8>, cancelled: &(dyn Fn() -> bool + Sync)) -> Result<Docu
     let cache = hi::InterpreterCache::new();
     let mut seen = HashMap::new();
     let mut pages = Vec::new();
+    let mut covered = false;
     for page in pdf.pages().iter() {
         if cancelled() {
             return Err(Error::Cancelled);
@@ -305,6 +306,7 @@ pub fn read(data: Vec<u8>, cancelled: &(dyn Fn() -> bool + Sync)) -> Result<Docu
             }
         }
         let (chars, looks, rules, mut pics) = (ex.chars, ex.looks, ex.rules, ex.pics);
+        covered |= pics.iter().map(|p| p.0.area()).sum::<f64>() > area.area() / 2.0;
         if chars.len() > 100 {
             // A scan that already went through character recognition: the text replaces the picture.
             pics.retain(|(r, _)| r.area() < 0.8 * area.area());
@@ -319,6 +321,7 @@ pub fn read(data: Vec<u8>, cancelled: &(dyn Fn() -> bool + Sync)) -> Result<Docu
     if pages.iter().all(|p| p.chars.is_empty() && p.pics.is_empty()) {
         return Err(Error::NoText);
     }
+    doc.lost.scan = covered && pages.iter().all(|p| p.chars.iter().all(|c| c.text.trim().is_empty()));
     let body = body_size(&pages);
     doc.meta.size = Some((body * 2.0).round() as f32 / 2.0);
     layout::rebuild(&mut doc, pages, body);

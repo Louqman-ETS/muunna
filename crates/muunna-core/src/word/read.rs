@@ -69,6 +69,7 @@ struct Reader<'a> {
     note_formats: (String, String),
     in_note: Option<String>,
     hints: bool,
+    lost: crate::Lost,
     depth: usize,
 }
 
@@ -226,6 +227,7 @@ pub fn read(data: Vec<u8>) -> Result<Doc> {
         note_formats: ("decimal".into(), "lowerRoman".into()),
         in_note: None,
         hints: false,
+        lost: crate::Lost::default(),
         depth: 0,
     };
     r.theme(theme.root_element());
@@ -263,6 +265,7 @@ pub fn read(data: Vec<u8>) -> Result<Doc> {
     doc.sections = sections;
     doc.images = r.images;
     doc.hints = r.hints;
+    doc.lost = r.lost;
     Ok(doc)
 }
 
@@ -900,6 +903,7 @@ impl<'a> Reader<'a> {
                 }
                 "ins" | "moveTo" | "smartTag" | "customXml" | "dir" | "bdo" => self.inlines(n, rel, base, out, link),
                 "oMath" | "oMathPara" => {
+                    self.lost.flatten(n);
                     let text: String = n.descendants().filter(|n| n.is_element() && n.tag_name().name() == "t").filter_map(|n| n.text()).collect();
                     let mut f = (**base).clone();
                     f.font = Rc::from("Cambria Math");
@@ -1295,10 +1299,11 @@ impl<'a> Reader<'a> {
                 let (kx, ky) = (w / cw, h / ch);
                 let mut parts = Vec::new();
                 for c in elements(n) {
-                    let Some(x) = elements(c).find_map(|p| child(p, "xfrm")) else { continue };
                     if matches!(c.tag_name().name(), "graphicFrame") {
+                        self.lost.skip(c);
                         continue;
                     }
+                    let Some(x) = elements(c).find_map(|p| child(p, "xfrm")) else { continue };
                     let g = |tag: &str, k: &str| child(x, tag).and_then(|e| attr(e, k)).map_or(0.0, |v| emu(Some(v)));
                     if let Some(s) = self.shape(c, rel, g("ext", "cx") * kx, g("ext", "cy") * ky) {
                         parts.push(((g("off", "x") - ox) * kx, (g("off", "y") - oy) * ky, s));
@@ -1317,6 +1322,10 @@ impl<'a> Reader<'a> {
                 let own = rels(&mut self.pkg, &path);
                 let t = child(tree.root_element(), "spTree")?;
                 self.shape(t, &own, w, h)
+            }
+            "chart" => {
+                self.lost.skip(n);
+                None
             }
             _ => None,
         }

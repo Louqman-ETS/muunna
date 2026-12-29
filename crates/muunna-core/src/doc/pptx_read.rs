@@ -76,6 +76,7 @@ fn shape_tree(tree: Node, rels: &HashMap<String, String>, pkg: &mut Package, doc
                     continue;
                 }
                 let Some(body) = child(n, "txBody") else { continue };
+                doc.lost.skip(body);
                 if matches!(ph, Some("title" | "ctrTitle")) {
                     let mut inlines = Vec::new();
                     for p in elements(body).filter(|p| p.tag_name().name() == "p") {
@@ -109,6 +110,7 @@ fn shape_tree(tree: Node, rels: &HashMap<String, String>, pkg: &mut Package, doc
                 }
             }
             "graphicFrame" => {
+                doc.lost.skip(n);
                 for t in n.descendants().filter(|n| n.tag_name().name() == "tbl") {
                     let mut table = Table { header: true, ..Default::default() };
                     for tr in elements(t).filter(|n| n.tag_name().name() == "tr") {
@@ -128,6 +130,7 @@ fn shape_tree(tree: Node, rels: &HashMap<String, String>, pkg: &mut Package, doc
                     }
                 }
             }
+            "AlternateContent" => doc.lost.skip(n),
             _ => {}
         }
     }

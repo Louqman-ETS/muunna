@@ -1,6 +1,6 @@
 //! Runs real conversions on files made on the spot, then reads the results back.
 
-use muunna_core::{Error, Format, Job, Kind, Options, convert, default_output, merge, targets};
+use muunna_core::{Error, Format, Job, Kind, Lost, Options, convert, default_output, merge, targets};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
@@ -22,6 +22,11 @@ impl Dir {
         let output = default_output(input, to, Some(&self.0.join("out")));
         let job = Job { input: input.into(), output, to, options: Options::default() };
         convert(&job, &AtomicBool::new(false)).map(|o| o.files[0].clone())
+    }
+    fn lost(&self, input: &Path, to: Format) -> Lost {
+        let output = default_output(input, to, Some(&self.0.join("out")));
+        let job = Job { input: input.into(), output, to, options: Options::default() };
+        convert(&job, &AtomicBool::new(false)).unwrap_or_else(|e| panic!("{} -> {to:?}: {e}", input.display())).lost
     }
 }
 
@@ -310,6 +315,125 @@ fn pages_become_pictures() {
     assert!((1239..=1241).contains(&png.width()) && (1752..=1755).contains(&png.height()), "{:?}", png.dimensions());
     assert_eq!(png.get_pixel(5, 5).0, [255; 3]);
     assert!(png.pixels().filter(|p| p.0[0] < 80).count() > 2000);
+}
+
+fn zipped(parts: &[(&str, &str)]) -> Vec<u8> {
+    use std::io::Write;
+    let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for (name, data) in parts {
+        z.start_file(*name, zip::write::SimpleFileOptions::default()).unwrap();
+        z.write_all(data.as_bytes()).unwrap();
+    }
+    z.finish().unwrap().into_inner()
+}
+
+const NONE: Lost = Lost { charts: 0, equations: 0, scan: false };
+const CHART: &str = r#"<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" r:id="rId9"/></a:graphicData>"#;
+
+#[test]
+fn the_samples_lose_what_they_should() {
+    let d = Dir::new("lost-samples");
+    let sample = |name: &str| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../samples").join(name);
+    // LibreOffice draws the charts, when it is there.
+    let alone = targets(Format::Ppt).is_empty();
+    assert_eq!(d.lost(&sample("scan.pdf"), Format::Docx), Lost { scan: true, ..NONE });
+    assert_eq!(d.lost(&sample("formula.docx"), Format::Pdf), Lost { equations: 1, ..NONE });
+    assert_eq!(d.lost(&sample("chart.pptx"), Format::Pdf), Lost { charts: usize::from(alone), ..NONE });
+    for (name, to) in [("guide.md", Format::Docx), ("rapport.docx", Format::Pdf), ("rapport.docx", Format::Html), ("slides.pptx", Format::Pdf), ("data.csv", Format::Pdf)] {
+        assert_eq!(d.lost(&sample(name), to), NONE, "{name} -> {to:?}");
+    }
+}
+
+#[test]
+fn a_scan_says_that_its_text_cannot_be_edited() {
+    let d = Dir::new("scan");
+    let png = d.0.join("page.png");
+    image::RgbImage::from_fn(850, 1100, |x, y| image::Rgb([if (x / 9 + y / 14) % 5 == 0 { 20 } else { 250 }; 3])).save(&png).unwrap();
+    let scan = d.run(&png, Format::Pdf).unwrap();
+    for to in [Format::Docx, Format::Html] {
+        assert_eq!(d.lost(&scan, to), Lost { scan: true, ..NONE }, "{to:?}");
+    }
+    assert_eq!(d.lost(&scan, Format::Png), NONE, "a picture of a page is what was asked");
+    // Text beside a picture as large as the page is text all the same.
+    let page = d.put("page.html", "<p>Quelques mots à modifier.</p><img src=\"page.png\">");
+    let page = d.run(&page, Format::Pdf).unwrap();
+    assert_eq!(d.lost(&page, Format::Docx), NONE);
+}
+
+#[test]
+fn equations_and_charts_of_word_are_counted() {
+    let d = Dir::new("lost-word");
+    let m = |inner: &str| format!("<w:p><m:oMath>{inner}</m:oMath></w:p>");
+    let r = |t: &str| format!("<m:r><m:t>{t}</m:t></m:r>");
+    let fraction = m(&format!("<m:f><m:num>{}</m:num><m:den>{}</m:den></m:f>", r("a+b"), r("c")));
+    let drawing = |data: &str| format!("<w:p><w:r><w:drawing><wp:inline><wp:extent cx=\"2540000\" cy=\"1270000\"/><a:graphic>{data}</a:graphic></wp:inline></w:drawing></w:r></w:p>");
+    let boxed = format!("<w:p><w:r><w:drawing><wp:inline><wp:extent cx=\"2540000\" cy=\"1270000\"/><a:graphic><a:graphicData><wps:wsp><wps:spPr/><wps:txbx><w:txbxContent>{}</w:txbxContent></wps:txbx><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>", fraction);
+    let word = |name: &str, body: &str| {
+        let names = [("w", "wordprocessingml/2006/main"), ("m", "officeDocument/2006/math"), ("a", "drawingml/2006/main"), ("wp", "drawingml/2006/wordprocessingDrawing"), ("r", "officeDocument/2006/relationships")];
+        let names: String = names.iter().map(|(p, u)| format!(" xmlns:{p}=\"http://schemas.openxmlformats.org/{u}\"")).collect();
+        let text = "<w:p><w:r><w:t>Des mots.</w:t></w:r></w:p>";
+        d.put(name, zipped(&[("word/document.xml", &format!("<w:document{names} xmlns:wps=\"wps\"><w:body>{text}{body}</w:body></w:document>"))]))
+    };
+    // To PDF, page for page, and to the others through the common model.
+    let both = |file: &Path, want: Lost| {
+        for to in [Format::Pdf, Format::Png, Format::Html] {
+            assert_eq!(d.lost(file, to), want, "{} -> {to:?}", file.display());
+        }
+    };
+    both(&word("plain.docx", &m(&r("x=2"))), NONE);
+    both(&word("fraction.docx", &fraction), Lost { equations: 1, ..NONE });
+    both(&word("box.docx", &boxed), Lost { equations: 1, ..NONE });
+    let chart = word("chart.docx", &format!("{}{fraction}{fraction}", drawing(CHART)));
+    both(&chart, Lost { charts: 1, equations: 2, ..NONE });
+    assert_eq!(d.lost(&chart, Format::Text), Lost { equations: 2, ..NONE }, "nobody expects a chart in plain text");
+}
+
+#[test]
+fn charts_of_slides_and_workbooks_are_counted() {
+    let d = Dir::new("lost-charts");
+    let sample = include_bytes!("../../../samples/slides.pptx");
+    let mut z = zip::ZipArchive::new(std::io::Cursor::new(sample)).unwrap();
+    let mut deck = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for i in 0..z.len() {
+        use std::io::{Read, Write};
+        let mut f = z.by_index(i).unwrap();
+        let (name, mut data) = (f.name().unwrap().to_string(), Vec::new());
+        f.read_to_end(&mut data).unwrap();
+        // On a slide that shows, and on the one that is hidden.
+        if name.starts_with("ppt/slides/slide") {
+            let frame = format!("<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id=\"90\" name=\"Chart\"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"2540000\" cy=\"2540000\"/></p:xfrm><a:graphic>{CHART}</a:graphic></p:graphicFrame></p:spTree>");
+            let text = String::from_utf8(data).unwrap();
+            let wanted = name.ends_with("slide2.xml") || text.contains("show=\"0\"");
+            data = if wanted { text.replace("</p:spTree>", &frame) } else { text }.into_bytes();
+        }
+        deck.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+        deck.write_all(&data).unwrap();
+    }
+    let deck = d.put("deck.pptx", deck.finish().unwrap().into_inner());
+    // LibreOffice draws the charts, when it is there.
+    let alone = targets(Format::Ppt).is_empty();
+    assert_eq!(d.lost(&deck, Format::Pdf), Lost { charts: usize::from(alone), ..NONE });
+    assert_eq!(d.lost(&d.put("plain.pptx", sample), Format::Pdf), NONE);
+    assert_eq!(d.lost(&deck, Format::Docx), Lost { charts: 1, ..NONE });
+
+    let plain = d.run(&d.put("table.csv", "a,b\n1,2\n"), Format::Xlsx).unwrap();
+    assert_eq!(d.lost(&plain, Format::Pdf), NONE);
+    let mut book = zip::ZipWriter::new_append(std::io::Cursor::new(std::fs::read(&plain).unwrap())).unwrap();
+    for part in ["xl/charts/chart1.xml", "xl/charts/style1.xml", "xl/charts/_rels/chart1.xml.rels"] {
+        book.start_file(part, zip::write::SimpleFileOptions::default()).unwrap();
+    }
+    let book = d.put("chart.xlsx", book.finish().unwrap().into_inner());
+    assert_eq!(d.lost(&book, Format::Ods), Lost { charts: 1, ..NONE });
+    assert_eq!(d.lost(&book, Format::Csv), NONE);
+
+    let object = |name: &str, content: &str| {
+        let body = "<office:document-content xmlns:office=\"office\" xmlns:text=\"text\" xmlns:draw=\"draw\" xmlns:xlink=\"xlink\"><office:body><office:text><text:p>Mots <draw:frame><draw:object xlink:href=\"./Object 1\"/><draw:image xlink:href=\"./ObjectReplacements/Object 1\"/></draw:frame></text:p></office:text></office:body></office:document-content>";
+        d.put(name, zipped(&[("content.xml", body), ("Object 1/content.xml", content)]))
+    };
+    let chart = object("chart.odt", "<office:document-content xmlns:office=\"office\" xmlns:chart=\"chart\"><office:body><office:chart><chart:chart/></office:chart></office:body></office:document-content>");
+    assert_eq!(d.lost(&chart, Format::Pdf), Lost { charts: 1, ..NONE });
+    let formula = object("formula.odt", "<math xmlns=\"http://www.w3.org/1998/Math/MathML\"><mi>x</mi></math>");
+    assert_eq!(d.lost(&formula, Format::Docx), Lost { equations: 1, ..NONE });
 }
 
 /// A Word file made by hand: header, page number, title, list, table and two pages.

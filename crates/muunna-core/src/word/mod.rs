@@ -13,13 +13,13 @@ pub(crate) mod number;
 pub(crate) mod read;
 mod table;
 
-use crate::Result;
+use crate::{Lost, Result};
 
-pub fn to_pdf(data: Vec<u8>) -> Result<Vec<u8>> {
+pub fn to_pdf(data: Vec<u8>) -> Result<(Vec<u8>, Lost)> {
     let work = move || {
         let doc = read::read(data)?;
         let (pages, fonts) = layout::run(&doc)?;
-        draw::pdf(&doc, pages, &fonts)
+        Ok((draw::pdf(&doc, pages, &fonts)?, doc.lost))
     };
     // A file that breaks the engine takes the common path instead.
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)).unwrap_or_else(|_| Err(crate::invalid("unusual Word document")))

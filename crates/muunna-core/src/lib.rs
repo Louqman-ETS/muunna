@@ -11,6 +11,7 @@ pub mod doc;
 pub mod external;
 pub mod format;
 pub mod image_conv;
+mod lost;
 pub mod merge;
 pub mod pdf;
 pub mod sheet;
@@ -20,6 +21,7 @@ mod word;
 
 pub use convert::{Job, Menu, Options, Outcome, common_targets, convert, default_output, menu, targets};
 pub use format::{Fidelity, Format, Kind};
+pub use lost::Lost;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

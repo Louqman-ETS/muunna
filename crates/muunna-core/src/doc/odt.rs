@@ -265,10 +265,12 @@ impl Reader {
                         out.push(Block::PageBreak);
                     }
                     if let Some(i) = child(n, "image") {
-                        if let Some(r) = self.image(n, i) {
-                            out.push(Block::Image(r));
+                        match self.image(n, i) {
+                            Some(r) => out.push(Block::Image(r)),
+                            None => self.object(n),
                         }
                     } else {
+                        self.object(n);
                         out.extend(self.blocks(n, depth + 1, list));
                     }
                 }
@@ -306,6 +308,18 @@ impl Reader {
             t.rows.push(row);
         }
         t
+    }
+
+    /// A chart or an equation, kept in a folder of its own, that has no picture to show instead.
+    fn object(&mut self, frame: Node) {
+        let Some(path) = child(frame, "object").and_then(|o| attr(o, "href")) else { return };
+        let Some(text) = self.pkg.text(&format!("{}/content.xml", path.trim_start_matches("./").trim_end_matches('/'))) else { return };
+        let Ok(t) = xml::parse(&text) else { return };
+        if t.root_element().tag_name().name() == "math" {
+            self.doc.lost.equations += 1;
+        } else if t.descendants().any(|n| n.tag_name().name() == "chart") {
+            self.doc.lost.charts += 1;
+        }
     }
 
     fn image(&mut self, frame: Node, image: Node) -> Option<ImageRef> {
@@ -356,13 +370,16 @@ impl Reader {
                 "line-break" => out.push(Inline::Break),
                 "frame" => {
                     if let Some(i) = child(n, "image") {
-                        if let Some(r) = self.image(n, i) {
-                            out.push(Inline::Image(r));
+                        match self.image(n, i) {
+                            Some(r) => out.push(Inline::Image(r)),
+                            None => self.object(n),
                         }
                     } else if let Some(b) = child(n, "text-box") {
                         for p in elements(b) {
                             self.inlines(p, style, link, out);
                         }
+                    } else {
+                        self.object(n);
                     }
                 }
                 "note" => {

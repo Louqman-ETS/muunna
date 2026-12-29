@@ -12,13 +12,13 @@ mod text;
 mod theme;
 mod tint;
 
-use crate::Result;
+use crate::{Lost, Result};
 
-pub fn to_pdf(data: Vec<u8>) -> Result<Vec<u8>> {
+pub fn to_pdf(data: Vec<u8>) -> Result<(Vec<u8>, Lost)> {
     let work = move || {
         let (doc, sheets) = read::read(data)?;
         let (pages, fonts) = place::run(&doc, &sheets);
-        crate::word::draw::pdf(&doc, pages, &fonts)
+        Ok((crate::word::draw::pdf(&doc, pages, &fonts)?, doc.lost))
     };
     // A file that breaks the engine takes the common path instead.
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)).unwrap_or_else(|_| Err(crate::invalid("unusual PowerPoint file")))
@@ -78,7 +78,7 @@ mod tests {
 
     #[test]
     fn slides_keep_their_look() {
-        let pdf = super::to_pdf(DECK.to_vec()).unwrap();
+        let pdf = super::to_pdf(DECK.to_vec()).unwrap().0;
         let text = crate::doc::plain_blocks(&crate::pdf::read(pdf.clone(), &|| false).unwrap().blocks);
         let pages = draw(pdf);
         assert_eq!(pages.len(), 5, "a hidden slide makes no page");
@@ -101,6 +101,26 @@ mod tests {
         assert!(pages[2].get_pixel(500, 5).0[0] < 200 && pages[2].get_pixel(500, 535).0[0] > 240, "a gradient from top to bottom");
         let white = pages[0].enumerate_pixels().filter(|(_, y, p)| (190..330).contains(y) && p.0 == [255; 3]).count();
         assert!(white > 1000, "a white title, large, over its line: {white}");
+    }
+
+    #[test]
+    fn charts_and_equations_left_out_are_counted() {
+        let frame = |data: &str| format!(r#"<p:graphicFrame><p:xfrm><a:off x="0" y="0"/><a:ext cx="12700" cy="12700"/></p:xfrm><a:graphic><a:graphicData>{data}</a:graphicData></a:graphic></p:graphicFrame>"#);
+        let chart = r#"<c:chart xmlns:c="chart" r:id="rId9"/>"#;
+        let equation = r#"<p:sp><p:spPr/><p:txBody><a:bodyPr/><a:p><m:oMath xmlns:m="math"/></a:p></p:txBody></p:sp>"#;
+        let either = |new: &str, old: &str| format!(r#"<mc:AlternateContent xmlns:mc="mc"><mc:Choice>{new}</mc:Choice><mc:Fallback>{old}</mc:Fallback></mc:AlternateContent>"#);
+        let cases = [
+            (frame(chart), 1, 0),
+            (format!("<p:grpSp>{}{}</p:grpSp>", frame(chart), frame(chart)), 2, 0),
+            (equation.to_string(), 0, 1),
+            // The picture that PowerPoint keeps for older programs is drawn.
+            (either(equation, "<p:sp><p:spPr/></p:sp>"), 0, 0),
+            (String::new(), 0, 0),
+        ];
+        for (new, charts, equations) in cases {
+            let deck = altered(&[("slides/slide1.xml", "</p:spTree>", &format!("{new}</p:spTree>"))], &[]);
+            assert_eq!(super::to_pdf(deck).unwrap().1, crate::Lost { charts, equations, scan: false }, "{new}");
+        }
     }
 
     #[test]
@@ -180,7 +200,7 @@ mod tests {
         for (i, body) in ["", r#" rot="5400000""#, r#" rot="5400000" vert="vert""#].iter().enumerate() {
             shapes += &boxed(20 + 180 * i as u32, 20, body, &red(100_000));
         }
-        let page = draw(super::to_pdf(altered(&[("slides/slide1.xml", "</p:spTree>", &format!("{shapes}</p:spTree>"))], &[])).unwrap()).swap_remove(0);
+        let page = draw(super::to_pdf(altered(&[("slides/slide1.xml", "</p:spTree>", &format!("{shapes}</p:spTree>"))], &[])).unwrap().0).swap_remove(0);
         // The strongest red of a box, then how wide and how high its ink is.
         let ink = |x: u32, y: u32| {
             let list: Vec<_> = page.enumerate_pixels().filter(|(a, b, p)| (x..x + 120).contains(a) && (y..y + 120).contains(b) && p.0[0] > 60).map(|(a, b, p)| (p.0[0], a, b)).collect();

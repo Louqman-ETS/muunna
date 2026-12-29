@@ -1,7 +1,7 @@
 //! Which conversions exist, and how each one runs.
 
 use crate::doc::*;
-use crate::{Error, Fidelity, Format, Kind, Result, archive, data, external, image_conv, pdf, pdf_word, sheet, slides, word};
+use crate::{Error, Fidelity, Format, Kind, Lost, Result, archive, data, external, image_conv, pdf, pdf_word, sheet, slides, word};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -32,6 +32,8 @@ pub struct Job {
 pub struct Outcome {
     /// Files written; the first one is the main result.
     pub files: Vec<PathBuf>,
+    /// What the result does not hold, to be told.
+    pub lost: Lost,
 }
 
 const DOCS: [Format; 8] = [
@@ -309,12 +311,18 @@ pub(crate) fn save(out: &Path, bytes: &[u8]) -> Result<PathBuf> {
 
 /// Runs one conversion. `cancel` can be raised from another thread at any time.
 pub fn convert(job: &Job, cancel: &AtomicBool) -> Result<Outcome> {
+    let mut lost = Lost::default();
     // A damaged file must fail alone, not take the queue down with it.
-    let run = std::panic::AssertUnwindSafe(|| convert_inner(job, cancel));
-    std::panic::catch_unwind(run).unwrap_or_else(|_| Err(Error::Invalid("unexpected content".into())))
+    let run = std::panic::AssertUnwindSafe(|| convert_inner(job, cancel, &mut lost));
+    let files = std::panic::catch_unwind(run).unwrap_or_else(|_| Err(Error::Invalid("unexpected content".into())))?;
+    if matches!(job.to, Format::Text | Format::Csv | Format::Tsv) || job.to.kind() == Kind::Data {
+        // Nobody expects a drawing there.
+        lost.charts = 0;
+    }
+    Ok(Outcome { files, lost })
 }
 
-fn convert_inner(job: &Job, cancel: &AtomicBool) -> Result<Outcome> {
+fn convert_inner(job: &Job, cancel: &AtomicBool, lost: &mut Lost) -> Result<Vec<PathBuf>> {
     let from = Format::detect(&job.input).ok_or(Error::UnknownFormat)?;
     let to = job.to;
     if from != to && !targets(from).iter().any(|(t, _)| *t == to) {
@@ -326,28 +334,28 @@ fn convert_inner(job: &Job, cancel: &AtomicBool) -> Result<Outcome> {
     }
     let stop = || cancel.load(Ordering::Relaxed);
     let check = || if stop() { Err(Error::Cancelled) } else { Ok(()) };
-    let one = |bytes: Vec<u8>| -> Result<Outcome> {
+    let one = |bytes: Vec<u8>| -> Result<Vec<PathBuf>> {
         check()?;
-        Ok(Outcome { files: vec![save(&job.output, &bytes)?] })
+        Ok(vec![save(&job.output, &bytes)?])
     };
     let q = job.options.quality.clamp(1, 100);
 
     if from == to {
         let p = Pending::new(&job.output)?;
         std::fs::copy(&job.input, &p.tmp)?;
-        return Ok(Outcome { files: vec![p.commit()?] });
+        return Ok(vec![p.commit()?]);
     }
 
     match (from.kind(), to.kind()) {
         (Kind::Audio | Kind::Video, _) => {
             let p = Pending::new(&job.output)?;
             external::media(&job.input, &p.tmp, to, q, &stop)?;
-            Ok(Outcome { files: vec![p.commit()?] })
+            Ok(vec![p.commit()?])
         }
         (Kind::Archive, _) => {
             let p = Pending::new(&job.output)?;
             archive::convert(&job.input, from, std::fs::File::create(&p.tmp)?, to, &stop)?;
-            Ok(Outcome { files: vec![p.commit()?] })
+            Ok(vec![p.commit()?])
         }
         (Kind::Image, Kind::Image) => {
             if (from, to) == (Format::Gif, Format::Webp)
@@ -375,6 +383,7 @@ fn convert_inner(job: &Job, cancel: &AtomicBool) -> Result<Outcome> {
         }
         (Kind::Sheet, kind) => {
             let sheets = sheet::read(&job.input, from)?;
+            lost.charts = sheet::charts(&job.input, from);
             check()?;
             match kind {
                 Kind::Sheet => write_sheets(job, &sheets),
@@ -387,10 +396,13 @@ fn convert_inner(job: &Job, cancel: &AtomicBool) -> Result<Outcome> {
                 std::fs::read(&job.input)?
             } else if let Some(b) = office_pdf(job, from, &stop)? {
                 b
-            } else if let Some(b) = page_pdf(job, from) {
+            } else if let Some((b, l)) = page_pdf(job, from) {
+                *lost = l;
                 b
             } else {
-                pdf_write::write(&read_document(job, from, &stop)?)?
+                let doc = read_document(job, from, &stop)?;
+                *lost = doc.lost;
+                pdf_write::write(&doc)?
             };
             check()?;
             page_images(job, bytes, &stop)
@@ -402,8 +414,9 @@ fn convert_inner(job: &Job, cancel: &AtomicBool) -> Result<Outcome> {
                 return one(b);
             }
             if to == Format::Pdf
-                && let Some(b) = page_pdf(job, from)
+                && let Some((b, l)) = page_pdf(job, from)
             {
+                *lost = l;
                 return one(b);
             }
             if from == Format::Pdf && to == Format::Docx {
@@ -411,7 +424,10 @@ fn convert_inner(job: &Job, cancel: &AtomicBool) -> Result<Outcome> {
                 let bytes = std::fs::read(&job.input)?;
                 let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| pdf_word::write(bytes, &title, &stop)));
                 match made {
-                    Ok(Ok(b)) => return one(b),
+                    Ok(Ok((b, l))) => {
+                        *lost = l;
+                        return one(b);
+                    }
                     Ok(Err(e @ (Error::Cancelled | Error::NoText))) => return Err(e),
                     // Text without its places is better than nothing.
                     _ => {}
@@ -427,6 +443,7 @@ fn convert_inner(job: &Job, cancel: &AtomicBool) -> Result<Outcome> {
                 let sheets = sheet::from_document(&doc);
                 return if sheets.is_empty() { Err(Error::NoTable) } else { write_sheets(job, &sheets) };
             }
+            *lost = doc.lost;
             write_document(job, doc, &stop)
         }
     }
@@ -442,7 +459,7 @@ fn office_pdf(job: &Job, from: Format, stop: &dyn Fn() -> bool) -> Result<Option
 }
 
 /// Word files keep their pages and presentations their slides; a file too unusual for that takes the common path.
-fn page_pdf(job: &Job, from: Format) -> Option<Vec<u8>> {
+fn page_pdf(job: &Job, from: Format) -> Option<(Vec<u8>, Lost)> {
     let make = match from {
         Format::Docx => word::to_pdf,
         Format::Pptx => slides::to_pdf,
@@ -473,7 +490,7 @@ fn read_document(job: &Job, from: Format, stop: &(dyn Fn() -> bool + Sync)) -> R
     Ok(doc)
 }
 
-fn write_document(job: &Job, doc: Document, _stop: &dyn Fn() -> bool) -> Result<Outcome> {
+fn write_document(job: &Job, doc: Document, _stop: &dyn Fn() -> bool) -> Result<Vec<PathBuf>> {
     let bytes = match job.to {
         Format::Pdf => pdf_write::write(&doc)?,
         Format::Docx => docx_write::write(&doc)?,
@@ -484,7 +501,7 @@ fn write_document(job: &Job, doc: Document, _stop: &dyn Fn() -> bool) -> Result<
         Format::Text => text::write(&doc).into_bytes(),
         Format::Markdown => {
             if doc.images.is_empty() {
-                return Ok(Outcome { files: vec![save(&job.output, markdown::write(&doc, "").as_bytes())?] });
+                return Ok(vec![save(&job.output, markdown::write(&doc, "").as_bytes())?]);
             }
             // Markdown cannot hold pictures: they go in a folder beside it.
             let stem = job.output.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
@@ -507,31 +524,31 @@ fn write_document(job: &Job, doc: Document, _stop: &dyn Fn() -> bool) -> Result<
             for (i, p) in doc.images.iter().enumerate() {
                 files.push(save(&parent.join(&folder).join(format!("image-{}.{}", i + 1, p.ext)), &p.data)?);
             }
-            return Ok(Outcome { files });
+            return Ok(files);
         }
         _ => return Err(Error::Unsupported { from: "document", to: job.to.label() }),
     };
-    Ok(Outcome { files: vec![save(&job.output, &bytes)?] })
+    Ok(vec![save(&job.output, &bytes)?])
 }
 
-fn write_sheets(job: &Job, sheets: &[sheet::Sheet]) -> Result<Outcome> {
+fn write_sheets(job: &Job, sheets: &[sheet::Sheet]) -> Result<Vec<PathBuf>> {
     match job.to {
-        Format::Xlsx => Ok(Outcome { files: vec![save(&job.output, &sheet::write_xlsx(sheets)?)?] }),
-        Format::Ods => Ok(Outcome { files: vec![save(&job.output, &sheet::write_ods(sheets)?)?] }),
+        Format::Xlsx => Ok(vec![save(&job.output, &sheet::write_xlsx(sheets)?)?]),
+        Format::Ods => Ok(vec![save(&job.output, &sheet::write_ods(sheets)?)?]),
         _ => {
             // CSV holds a single sheet: several sheets give several files.
             let filled: Vec<_> = sheets.iter().filter(|s| s.rows.iter().any(|r| !r.is_empty())).collect();
             if filled.len() <= 1 {
                 let empty = sheet::Sheet::default();
                 let b = sheet::write_csv(filled.first().copied().unwrap_or(&empty), job.to)?;
-                return Ok(Outcome { files: vec![save(&job.output, &b)?] });
+                return Ok(vec![save(&job.output, &b)?]);
             }
             let mut files = Vec::new();
             for s in filled {
                 let safe: String = s.name.chars().map(|c| if "/\\:*?\"<>|".contains(c) || c.is_control() { '-' } else { c }).collect();
                 files.push(save(&numbered(&job.output, &safe), &sheet::write_csv(s, job.to)?)?);
             }
-            Ok(Outcome { files })
+            Ok(files)
         }
     }
 }
@@ -542,7 +559,7 @@ fn numbered(out: &Path, suffix: &str) -> PathBuf {
     out.with_file_name(format!("{stem} - {suffix}.{ext}"))
 }
 
-fn page_images(job: &Job, bytes: Vec<u8>, stop: &(dyn Fn() -> bool + Sync)) -> Result<Outcome> {
+fn page_images(job: &Job, bytes: Vec<u8>, stop: &(dyn Fn() -> bool + Sync)) -> Result<Vec<PathBuf>> {
     let pdf = pdf::open(bytes)?;
     let count = pdf.pages().len();
     if count == 0 {
@@ -559,7 +576,7 @@ fn page_images(job: &Job, bytes: Vec<u8>, stop: &(dyn Fn() -> bool + Sync)) -> R
         files.lock().unwrap_or_else(|e| e.into_inner())[i] = saved;
         Ok(())
     })?;
-    Ok(Outcome { files: files.into_inner().unwrap_or_else(|e| e.into_inner()) })
+    Ok(files.into_inner().unwrap_or_else(|e| e.into_inner()))
 }
 
 /// JPEG photos enter the PDF untouched, without a second loss of quality.

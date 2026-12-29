@@ -74,6 +74,8 @@ pub struct Sheet {
     /// Drawn only as a picture.
     pub rest: Vec<(Rect, u32)>,
     pub links: Vec<(Rect, Arc<str>)>,
+    /// The area of all its pictures, whatever becomes of them.
+    pub covered: f64,
 }
 
 #[derive(Default)]
@@ -83,6 +85,13 @@ pub struct Book {
     pub images: Vec<Picture>,
     pub title: Option<String>,
     pub author: Option<String>,
+}
+
+impl Book {
+    /// Pictures of pages, without a single letter.
+    pub fn is_scan(&self) -> bool {
+        self.pages.iter().all(|p| p.glyphs.iter().all(|g| g.text.trim().is_empty())) && self.pages.iter().any(|p| p.covered > p.w * p.h / 2.0)
+    }
 }
 
 struct Eye<'b> {
@@ -335,6 +344,7 @@ impl<'a> hi::Device<'a> for Eye<'_> {
         if area.width() < 0.5 || area.height() < 0.5 {
             return;
         }
+        self.sheet.covered += area.area();
         let c = props.transform.as_coeffs();
         let upright = c[1].abs() < 0.001 && c[2].abs() < 0.001 && c[0] > 0.0 && c[3] > 0.0;
         let cut = (full.area() - area.area()) > 0.01 * full.area();

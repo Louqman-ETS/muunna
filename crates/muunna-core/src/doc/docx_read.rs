@@ -626,6 +626,7 @@ impl Reader {
                     }
                 }
                 "oMath" | "oMathPara" => {
+                    self.doc.lost.flatten(n);
                     let s: String = n
                         .descendants()
                         .filter(|n| n.tag_name().name() == "t")
@@ -744,6 +745,7 @@ impl Reader {
     }
 
     fn drawing(&mut self, n: Node, rels: &Rels, run: &mut Runs) {
+        self.doc.lost.skip(n);
         let extent = n.descendants().find(|n| n.tag_name().name() == "extent");
         let emu = |a: &str| extent.and_then(|e| attr(e, a)?.parse::<f32>().ok()).map(|v| v / 12700.0);
         let alt = n

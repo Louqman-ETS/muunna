@@ -89,7 +89,7 @@ pub fn read(data: Vec<u8>) -> Result<(Doc, Vec<Sheet>)> {
     let themes: HashMap<&str, Theme> = trees.iter().filter(|(_, t)| t.root_element().tag_name().name() == "theme").map(|(k, t)| (*k, Theme::new(t.root_element(), k))).collect();
     let root = trees.get(main).ok_or_else(|| invalid("not a PowerPoint file"))?.root_element();
     let side = |k: &str, d: f32| child(root, "sldSz").and_then(|s| emu(attr(s, k))).filter(|v| *v >= 1.0).map_or(d, |v| v.clamp(20.0, 14_400.0));
-    let mut r = Reader { pkg, files: &files, images: Vec::new(), dots: Vec::new(), loaded: HashMap::new(), w: side("cx", 720.0), h: side("cy", 540.0) };
+    let mut r = Reader { pkg, files: &files, images: Vec::new(), dots: Vec::new(), loaded: HashMap::new(), lost: crate::Lost::default(), w: side("cx", 720.0), h: side("cy", 540.0) };
     let first = number(attr(root, "firstSlideNum")).unwrap_or(1.0).max(0.0) as u32;
     let mut sheets = Vec::new();
     for (i, name) in names.iter().enumerate() {
@@ -123,6 +123,7 @@ pub fn read(data: Vec<u8>) -> Result<(Doc, Vec<Sheet>)> {
         }
     }
     doc.images = r.images;
+    doc.lost = r.lost;
     Ok((doc, sheets))
 }
 
@@ -243,6 +244,7 @@ struct Reader<'f> {
     /// Dots per inch of each picture.
     dots: Vec<f32>,
     loaded: HashMap<String, Option<usize>>,
+    lost: crate::Lost,
     w: f32,
     h: f32,
 }
@@ -351,9 +353,15 @@ impl Reader<'_> {
                     self.tree(n, s, groups, own, out);
                     groups.pop();
                 }
-                "sp" => out.extend(self.shape(n, s, groups)),
+                "sp" => {
+                    self.lost.skip(n);
+                    out.extend(self.shape(n, s, groups));
+                }
                 "pic" => out.extend(self.pic(n, s, groups)),
-                "graphicFrame" => out.extend(self.frame(n, s, groups)),
+                "graphicFrame" => {
+                    self.lost.skip(n);
+                    out.extend(self.frame(n, s, groups));
+                }
                 _ => {}
             }
         }

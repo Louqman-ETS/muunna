@@ -10,15 +10,16 @@ mod save;
 mod scan;
 mod tables;
 
-use crate::{Error, Result, pdf};
+use crate::{Error, Lost, Result, pdf};
 
-pub fn write(data: Vec<u8>, title: &str, cancelled: &(dyn Fn() -> bool + Sync)) -> Result<Vec<u8>> {
+pub fn write(data: Vec<u8>, title: &str, cancelled: &(dyn Fn() -> bool + Sync)) -> Result<(Vec<u8>, Lost)> {
     let file = pdf::open(data)?;
     let mut book = scan::scan(&file, cancelled)?;
+    let lost = Lost { scan: book.is_scan(), ..Default::default() };
     let mut layout = blocks::layout(&mut book);
     if cancelled() {
         return Err(Error::Cancelled);
     }
     scan::backgrounds(&file, &mut book, &mut layout, cancelled)?;
-    save::save(&book, &layout, title)
+    Ok((save::save(&book, &layout, title)?, lost))
 }
