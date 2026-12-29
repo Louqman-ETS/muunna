@@ -434,6 +434,11 @@ impl Main {
         };
         let mut note = TextBlock::new().text(item.note()).font_size(12.0).text_trimming(TextTrimming::CharacterEllipsis);
         note = if failed { note.foreground(ThemeBrush::SystemCritical) } else { note.opacity(0.7) };
+        // As clear as the name: what the result does not hold.
+        let lost: View = match item.lost() {
+            Some(l) => TextBlock::new().text(l).font_size(12.0).text_wrapping(TextWrapping::Wrap).into(),
+            None => Border::new().into(),
+        };
         let name = if merge { format!("{}. {}", at + 1, item.name()) } else { item.name() };
         let moves: View = if merge && !self.model.running { self.moves(at, context) } else { Border::new().into() };
         Border::new()
@@ -446,6 +451,7 @@ impl Main {
                 StackPanel::new().children((
                     TextBlock::new().text(name).text_trimming(TextTrimming::CharacterEllipsis),
                     note,
+                    lost,
                 )),
                 Border::new().grid_column(1).vertical_alignment(VerticalAlignment::Center).content(moves),
                 Border::new().grid_column(2).vertical_alignment(VerticalAlignment::Center).content(action),

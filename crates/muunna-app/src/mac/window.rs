@@ -98,6 +98,14 @@ define_class!(
             self.cell_at(column, row)
         }
 
+        #[unsafe(method(tableView:heightOfRow:))]
+        fn height(&self, _: &NSTableView, row: isize) -> f64 {
+            let m = self.ivars().model.borrow();
+            let lost = usize::try_from(row).ok().and_then(|r| m.items.get(r)?.lost());
+            // One more line under the name.
+            if lost.is_some() { ROW_HEIGHT + 15.0 } else { ROW_HEIGHT }
+        }
+
         #[unsafe(method(tableView:shouldSelectRow:))]
         fn selectable(&self, _: &NSTableView, _: isize) -> bool {
             false
@@ -221,6 +229,8 @@ define_class!(
         }
     }
 );
+
+const ROW_HEIGHT: f64 = 44.0;
 
 /// Kind of what is dragged inside the list: the place of a file.
 const ROW: &str = "io.github.louqman-ets.muunna.row";
@@ -542,7 +552,7 @@ impl Window {
         }
         table.registerForDraggedTypes(&NSArray::from_retained_slice(&[ns(ROW)]));
         table.setHeaderView(None);
-        table.setRowHeight(44.0);
+        table.setRowHeight(ROW_HEIGHT);
         table.setStyle(NSTableViewStyle::Inset);
         table.setUsesAlternatingRowBackgroundColors(false);
         table.setBackgroundColor(&NSColor::clearColor());
@@ -676,6 +686,14 @@ impl Window {
             note.setTextColor(Some(&NSColor::systemRedColor()));
         }
         let words = stack(&[&name, &note], true, 1.0, mtm);
+        if let Some(l) = item.lost() {
+            // As clear as the name.
+            let lost = label(&l, mtm);
+            small(&lost);
+            lost.setTextColor(Some(&NSColor::labelColor()));
+            lost.setToolTip(Some(&ns(&l)));
+            words.addArrangedSubview(&lost);
+        }
         words.setAlignment(NSLayoutAttribute::Leading);
         let row = stack(&[&icon, &words], false, 10.0, mtm);
         Retained::into_super(row)
