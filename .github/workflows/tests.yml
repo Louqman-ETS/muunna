@@ -1,8 +1,11 @@
 name: Tests
 # Runs the code of strangers: it may only read, holds no secret and keeps nothing. Never `pull_request_target`.
+# On main it keeps the compiled libraries, which pull requests then read. GitHub never lets a pull request change them.
 # The actions are named by their exact content, so that nobody can change them behind a version name.
 on:
   pull_request:
+  push:
+    branches: [main]
 
 permissions:
   contents: read
@@ -28,4 +31,6 @@ jobs:
         with: { persist-credentials: false }
       - run: rustup toolchain install stable --profile minimal && rustup default stable
         shell: bash
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with: { save-if: "${{ github.event_name == 'push' }}" }
       - run: cargo test --release --locked -p muunna-core -p muunna-app -p muunna-cli
