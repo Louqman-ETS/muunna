@@ -10,9 +10,10 @@ use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_se
 use objc2_app_kit::*;
 use objc2_finder_sync::FIFinderSyncController;
 use objc2_foundation::*;
-use std::cell::{OnceCell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
 
 /// The user asked to restart into the new version.
@@ -43,6 +44,7 @@ struct Views {
 pub struct Ivars {
     model: RefCell<Model>,
     views: OnceCell<Views>,
+    open: Cell<bool>,
 }
 
 define_class!(
@@ -90,7 +92,12 @@ define_class!(
     unsafe impl NSControlTextEditingDelegate for Window {}
 
     // Being the delegate of the window also makes this object answer the menu bar.
-    unsafe impl NSWindowDelegate for Window {}
+    unsafe impl NSWindowDelegate for Window {
+        #[unsafe(method(windowWillClose:))]
+        fn will_close(&self, _: &NSNotification) {
+            self.ivars().open.set(false);
+        }
+    }
 
     unsafe impl NSTableViewDelegate for Window {
         #[unsafe(method_id(tableView:viewForTableColumn:row:))]
@@ -322,7 +329,7 @@ fn pin(v: &NSView, to: &NSView, x: f64, top: f64, bottom: f64) {
 
 impl Window {
     pub fn new(mtm: MainThreadMarker) -> Retained<Self> {
-        let this = Self::alloc(mtm).set_ivars(Ivars { model: RefCell::new(Model::new()), views: OnceCell::new() });
+        let this = Self::alloc(mtm).set_ivars(Ivars { model: RefCell::new(Model::new()), views: OnceCell::new(), open: Cell::new(false) });
         // SAFETY: the signature of `init` is right.
         let this: Retained<Self> = unsafe { msg_send![super(this), init] };
         let _ = this.ivars().views.set(this.build());
@@ -384,7 +391,28 @@ impl Window {
         }
     }
 
+    /// Until it is closed, even when it is hidden or in the Dock.
+    pub fn is_open(&self) -> bool {
+        self.ivars().open.get()
+    }
+
+    /// Shows the window without taking the keyboard: the user may be typing somewhere else by now, and
+    /// the Return key would press Cancel.
+    pub fn appear(&self) {
+        self.ivars().open.set(true);
+        self.views().window.orderFrontRegardless();
+    }
+
+    /// Shows work already started, then what becomes of it.
+    pub fn follow(&self, model: Model, events: Receiver<Event>) {
+        *self.ivars().model.borrow_mut() = model;
+        self.refresh();
+        let report = self.reporter();
+        std::thread::spawn(move || events.iter().for_each(report));
+    }
+
     pub fn present(&self) {
+        self.ivars().open.set(true);
         self.views().window.makeKeyAndOrderFront(None);
     }
 
@@ -631,6 +659,9 @@ impl Window {
 
         let (done, total) = m.progress();
         v.bar.setHidden(!m.running);
+        v.bar.setIndeterminate(m.running && done == 0);
+        // SAFETY: called on the main thread.
+        unsafe { if m.running && done == 0 { v.bar.startAnimation(None) } else { v.bar.stopAnimation(None) } };
         v.bar.setMaxValue(total.max(1) as f64);
         v.bar.setDoubleValue(done as f64);
         let order = m.mode == Mode::Merge && !m.finished();

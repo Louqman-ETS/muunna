@@ -13,7 +13,7 @@ mod win;
 enum Start {
     /// `Muunna [files]` or `Muunna --merge files`: open the window.
     Window(Vec<PathBuf>, #[cfg_attr(not(windows), allow(dead_code))] Mode),
-    /// `Muunna --convert pdf files` or `--compress files`: without a window, from the right-click menu.
+    /// `Muunna --convert pdf files` or `--compress files`: from the right-click menu, without a window unless it lasts.
     Quiet(Goal, Vec<PathBuf>),
     /// `Muunna --register` and `--unregister`: right-click menu of File Explorer.
     #[cfg_attr(not(windows), allow(dead_code))]
@@ -63,7 +63,7 @@ fn main() {
         // No window here, but the rest runs, which is enough for the tests.
         match start {
             Start::Quiet(goal, files) => {
-                let told = muunna_app::model::quietly(&files, goal);
+                let told = muunna_app::quiet::run(files, goal, |_, _| {});
                 for (f, e) in told.iter().flat_map(|t| &t.1) {
                     eprintln!("{}: {e}", f.display());
                 }

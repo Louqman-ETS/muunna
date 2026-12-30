@@ -80,6 +80,8 @@ impl Drop for TempDir {
 
 fn wait(mut c: Command, name: &'static str, cancelled: &dyn Fn() -> bool) -> Result<()> {
     let mut child = c.stdout(Stdio::null()).stderr(Stdio::piped()).spawn()?;
+    #[cfg(windows)]
+    let family = family::Family::of(&child);
     let err = child.stderr.take();
     // Drained on the side: a full pipe would block the program.
     let log = std::thread::spawn(move || {
@@ -98,6 +100,8 @@ fn wait(mut c: Command, name: &'static str, cancelled: &dyn Fn() -> bool) -> Res
         if cancelled() {
             let _ = child.kill();
             let _ = child.wait();
+            #[cfg(windows)]
+            family.inspect(family::Family::end);
             return Err(Error::Cancelled);
         }
         std::thread::sleep(std::time::Duration::from_millis(15));
@@ -108,6 +112,40 @@ fn wait(mut c: Command, name: &'static str, cancelled: &dyn Fn() -> bool) -> Res
     }
     let last = log.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("unknown error");
     Err(Error::Other(format!("{name}: {}", last.trim())))
+}
+
+#[cfg(windows)]
+mod family {
+    //! A program and those it starts. Often the one found only starts the real one: `soffice.exe` does, and
+    //! so does the `ffmpeg.exe` of Chocolatey.
+    use std::os::windows::io::AsRawHandle;
+    use windows::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows::Win32::System::JobObjects::*;
+
+    pub struct Family(HANDLE);
+
+    impl Family {
+        pub fn of(child: &std::process::Child) -> Option<Family> {
+            // SAFETY: both handles are open.
+            unsafe {
+                let f = Family(CreateJobObjectW(None, None).ok()?);
+                AssignProcessToJobObject(f.0, HANDLE(child.as_raw_handle())).ok()?;
+                Some(f)
+            }
+        }
+
+        pub fn end(&self) {
+            // SAFETY: the handle is open.
+            let _ = unsafe { TerminateJobObject(self.0, 1) };
+        }
+    }
+
+    impl Drop for Family {
+        fn drop(&mut self) {
+            // SAFETY: opened by `of`, and closed once.
+            let _ = unsafe { CloseHandle(self.0) };
+        }
+    }
 }
 
 /// Has LibreOffice write `to` next to a private copy, then returns the bytes.

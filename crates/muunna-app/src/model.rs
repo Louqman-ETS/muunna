@@ -4,8 +4,8 @@ use muunna_core::compress::{self, Compressed};
 use muunna_core::{Error, Fidelity, Format, Job, Kind, Options, common_targets, convert, default_output, merge};
 use rayon::prelude::*;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 /// What is wanted from the files.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -106,6 +106,8 @@ impl Item {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
+    /// More files in the work that runs, or files of it to do again.
+    Joined(Vec<Item>),
     Started(u64),
     Finished(u64, Status),
     /// The one file made from all, or the reason why not, with the file that is the trouble.
@@ -123,7 +125,13 @@ pub struct Model {
     /// `None` puts each result next to its original.
     pub folder: Option<PathBuf>,
     pub running: bool,
+    /// Groups of files that joined the work and are not done yet.
+    batches: usize,
+    /// From the right-click menu, where the results always go next to the originals.
+    asked: bool,
     cancel: Arc<AtomicBool>,
+    /// A video keeps the whole processor busy by itself: one after the other.
+    video: Arc<Mutex<()>>,
     next: u64,
     pending: Vec<PathBuf>,
 }
@@ -134,6 +142,39 @@ const MOST: usize = 5000;
 impl Model {
     pub fn new() -> Model {
         Model { folder: load_folder(), ..Default::default() }
+    }
+
+    /// Work from the right-click menu, whose files come with `join`.
+    pub fn asked(goal: Goal) -> Model {
+        let (mode, target) = match goal {
+            Goal::To(f) => (Mode::Convert, Some(f)),
+            Goal::Lighter => (Mode::Compress, None),
+        };
+        Model { mode, target, asked: true, ..Default::default() }
+    }
+
+    /// Starts on more files, whether or not the others are done. Returns what a window that shows this
+    /// work has to know; `report` receives the rest.
+    pub fn join(&mut self, files: Vec<PathBuf>, report: impl Fn(Event) + Send + Sync + 'static) -> Event {
+        let mut new: Vec<Item> = Vec::new();
+        for path in files {
+            let known = self.items.iter().chain(&new).find(|i| i.path == path);
+            if known.is_some_and(|i| matches!(i.status, Status::Waiting | Status::Running)) {
+                continue;
+            }
+            let id = known.map_or(self.next + 1, |i| i.id);
+            self.next = self.next.max(id);
+            new.push(Item { id, format: Format::detect(&path), path, status: Status::Waiting });
+        }
+        let work = new.iter().filter_map(|i| Some((i.id, i.path.clone(), i.format?))).collect();
+        let e = Event::Joined(new);
+        self.apply(e.clone());
+        self.launch(self.wanted(), work, report);
+        e
+    }
+
+    fn wanted(&self) -> Goal {
+        self.target.filter(|_| self.mode == Mode::Convert).map_or(Goal::Lighter, Goal::To)
     }
 
     pub fn add(&mut self, paths: impl IntoIterator<Item = PathBuf>) {
@@ -151,6 +192,9 @@ impl Model {
         // A finished batch makes room for the next one.
         if self.finished() {
             self.items.clear();
+            if std::mem::take(&mut self.asked) {
+                self.folder = load_folder();
+            }
         }
         self.append(found);
     }
@@ -318,6 +362,14 @@ impl Model {
         }
     }
 
+    /// What there is to say at the end, when no window has shown it.
+    pub fn told(&self) -> Option<crate::quiet::Told> {
+        // A format that is not known never starts.
+        let end = |i: &Item| if i.format.is_none() { Status::Failed(i.note()) } else { i.status.clone() };
+        let done = self.items.iter().map(|i| (i.path.clone(), end(i))).collect();
+        if self.cancelled() { None } else { told(done, self.wanted()) }
+    }
+
     pub fn first_result(&self) -> Option<&Path> {
         self.items.iter().find_map(Item::result)
     }
@@ -327,10 +379,14 @@ impl Model {
         let Some(goal) = self.goal().filter(|_| self.can_start()) else { return };
         self.running = true;
         self.cancel = Arc::new(AtomicBool::new(false));
+        let work = self.items.iter().filter(|i| i.status == Status::Waiting).filter_map(|i| Some((i.id, i.path.clone(), i.format?))).collect();
+        self.launch(goal, work, report);
+    }
+
+    fn launch(&self, goal: Goal, work: Vec<(u64, PathBuf, Format)>, report: impl Fn(Event) + Send + Sync + 'static) {
         let cancel = self.cancel.clone();
         let folder = self.folder.clone();
-        let work: Vec<(u64, PathBuf, Format)> =
-            self.items.iter().filter(|i| i.status == Status::Waiting).filter_map(|i| Some((i.id, i.path.clone(), i.format?))).collect();
+        let video = self.video.clone();
         std::thread::spawn(move || {
             let one = |(id, path, from): &(u64, PathBuf, Format)| {
                 if cancel.load(Ordering::Relaxed) {
@@ -344,10 +400,12 @@ impl Model {
                 report(Event::Started(*id));
                 report(Event::Finished(*id, run_one(path, goal, folder.as_deref(), &cancel)));
             };
-            // A video keeps the whole processor busy by itself: one after the other.
             let (videos, others): (Vec<_>, Vec<_>) = work.into_iter().partition(|w| w.2.kind() == Kind::Video);
             others.par_iter().for_each(&one);
-            videos.iter().for_each(&one);
+            videos.iter().for_each(|v| {
+                let _alone = video.lock().unwrap_or_else(|e| e.into_inner());
+                one(v);
+            });
             report(Event::AllDone);
         });
     }
@@ -379,6 +437,10 @@ impl Model {
         self.cancel.store(true, Ordering::Relaxed);
     }
 
+    pub fn cancelled(&self) -> bool {
+        self.cancel.load(Ordering::Relaxed)
+    }
+
     pub fn apply(&mut self, e: Event) {
         let mut set = |id: u64, s: Status| {
             if let Some(i) = self.items.iter_mut().find(|i| i.id == id) {
@@ -386,6 +448,26 @@ impl Model {
             }
         };
         match e {
+            Event::Joined(new) => {
+                self.running = true;
+                self.batches += 1;
+                for i in new {
+                    self.next = self.next.max(i.id);
+                    match self.items.iter_mut().find(|o| o.id == i.id) {
+                        Some(old) => *old = i,
+                        None => self.items.push(i),
+                    }
+                }
+                // What was asked stays, even if the files have nothing else in common.
+                let target = self.target;
+                self.refresh();
+                if let Some(t) = target {
+                    if !self.choices.iter().any(|c| c.0 == t) {
+                        self.choices.push((t, Fidelity::Faithful));
+                    }
+                    self.target = target;
+                }
+            }
             Event::Started(id) => set(id, Status::Running),
             Event::Finished(id, s) => set(id, s),
             Event::Merged(Ok(file)) => self.items.iter_mut().for_each(|i| i.status = Status::Done(vec![file.clone()])),
@@ -397,6 +479,10 @@ impl Model {
                 }
             }
             Event::AllDone => {
+                self.batches = self.batches.saturating_sub(1);
+                if self.batches > 0 {
+                    return;
+                }
                 self.running = false;
                 // The results just obtained stay on screen, above the files that waited.
                 let mut found = Vec::new();
@@ -428,15 +514,8 @@ fn run_one(path: &Path, goal: Goal, folder: Option<&Path>, cancel: &AtomicBool) 
     made.unwrap_or_else(|e| Status::Failed(crate::text::explain(&e)))
 }
 
-/// Works without any window, for the right-click menu. Returns what there is to say, file by
-/// file, under a title; nothing when all went as expected.
-pub fn quietly(files: &[PathBuf], goal: Goal) -> Option<(&'static str, Vec<(PathBuf, String)>)> {
-    let cancel = AtomicBool::new(false);
-    let done: Vec<(PathBuf, Status)> = files
-        .par_iter()
-        .filter(|f| !matches!(goal, Goal::To(to) if Format::detect(f) == Some(to)))
-        .map(|f| (f.clone(), run_one(f, goal, None, &cancel)))
-        .collect();
+/// What there is to say, file by file, under a title; nothing when all went as expected.
+fn told(done: Vec<(PathBuf, Status)>, goal: Goal) -> Option<crate::quiet::Told> {
     let failed = done.iter().any(|d| matches!(d.1, Status::Failed(_)));
     let title = match (failed, goal) {
         (true, Goal::To(_)) => crate::text::failed_title(),
@@ -452,11 +531,6 @@ pub fn quietly(files: &[PathBuf], goal: Goal) -> Option<(&'static str, Vec<(Path
         })
         .collect();
     (!lines.is_empty()).then_some((title, lines))
-}
-
-/// Long work deserves a window, which shows how it goes.
-pub fn needs_window(files: &[PathBuf], goal: Goal) -> bool {
-    goal == Goal::Lighter && files.iter().any(|f| Format::from_name(f).is_some_and(|f| f.kind() == Kind::Video))
 }
 
 /// Puts `page 2` before `page 10`, like the file managers.

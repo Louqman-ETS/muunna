@@ -6,8 +6,10 @@ mod short;
 mod window;
 
 use crate::Start;
-use muunna_app::model::Mode;
-use muunna_app::{inbox, model, text, update};
+use muunna_app::model::{Goal, Mode};
+use muunna_app::{inbox, quiet, text, update};
+use std::path::PathBuf;
+use std::sync::mpsc::channel;
 use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HANDLE};
 use windows::Win32::Globalization::GetUserDefaultLocaleName;
 use windows::Win32::System::Threading::{CreateEventW, CreateMutexW, INFINITE, SetEvent, WaitForSingleObject};
@@ -41,22 +43,7 @@ pub fn main(start: Start) {
     let n = unsafe { GetUserDefaultLocaleName(&mut name) };
     text::set_language(&String::from_utf16_lossy(&name[..(n.max(1) - 1) as usize]));
     match start {
-        Start::Quiet(goal, files) if model::needs_window(&files, goal) => window(&files, Mode::Compress),
-        Start::Quiet(goal, files) => {
-            let busy = update::busy();
-            let told = model::quietly(&files, goal);
-            drop(busy);
-            update::start_background();
-            if let Some((title, list)) = told {
-                let lines: Vec<String> = list
-                    .iter()
-                    .take(10)
-                    .map(|(f, e)| format!("{}\n{e}", f.file_name().unwrap_or(f.as_os_str()).to_string_lossy()))
-                    .collect();
-                dialogs::error(title, &lines.join("\n\n"));
-                std::process::exit(1);
-            }
-        }
+        Start::Quiet(goal, files) => work(files, goal),
         Start::Menu(on) => {
             let r = if on { menu::register() } else { menu::unregister() };
             std::process::exit(i32::from(r.is_err()));
@@ -69,8 +56,34 @@ pub fn main(start: Start) {
     }
 }
 
+/// Work from the right-click menu, which gets a window of its own if it lasts.
+fn work(files: Vec<PathBuf>, goal: Goal) {
+    let busy = update::busy();
+    let (lasts, asked) = channel();
+    let work = std::thread::spawn(move || quiet::run(files, goal, move |m, rx| drop(lasts.send((m, rx)))));
+    // Nothing comes when the work ends early.
+    let window = asked.recv().ok().map(|w| window::run(Some(w)));
+    // Closed before the end, the window leaves the work to go on; what went wrong is then told like without one.
+    let seen = window.is_some() && work.is_finished();
+    let told = work.join().ok().flatten().filter(|_| !seen);
+    drop(busy);
+    match window {
+        Some(reopen) => update::leave(reopen),
+        None => update::start_background(),
+    }
+    if let Some((title, list)) = told {
+        let lines: Vec<String> = list
+            .iter()
+            .take(10)
+            .map(|(f, e)| format!("{}\n{e}", f.file_name().unwrap_or(f.as_os_str()).to_string_lossy()))
+            .collect();
+        dialogs::error(title, &lines.join("\n\n"));
+        std::process::exit(1);
+    }
+}
+
 /// One window for all: later starts pass their files to it.
-fn window(files: &[std::path::PathBuf], mode: Mode) {
+fn window(files: &[PathBuf], mode: Mode) {
     // SAFETY: the handle is kept open on purpose until the process ends.
     let first = unsafe { CreateMutexW(None, false, w!("Local\\MuunnaWindow")).is_ok() && GetLastError() != ERROR_ALREADY_EXISTS };
     if !files.is_empty() || !first {
@@ -79,7 +92,7 @@ fn window(files: &[std::path::PathBuf], mode: Mode) {
     }
     if first {
         let busy = update::busy();
-        let reopen = window::run();
+        let reopen = window::run(None);
         drop(busy);
         update::leave(reopen);
     }

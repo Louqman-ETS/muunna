@@ -120,6 +120,7 @@ foreach ($c in @('fr-CA', 100, ''), @('en-US', 100, ''), @('fr-CA', 100, $long),
         $before = $t.Left - $b.Left; $after = $b.Right - $t.Right
         Check "$case, window of $($win.Width), $before before the word and $after after" ($before -gt 5 -and [Math]::Abs($before - $after) -le 2 -and $b.Right -lt $win.Right - 15)
         Check "$case, on the screen" ($win.Right -le [System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Width)
+        if ($folder) { Check "$case, the folder is the one kept" ([bool](Find (Split-Path $folder -Leaf))) }
         Shot "bar-$case"
     } catch { Check "${case}: $_" $false }
     Get-Process Muunna -ErrorAction Ignore | Stop-Process -Force
@@ -128,18 +129,10 @@ Remove-ItemProperty $scale TextScaleFactor -ErrorAction Ignore
 Remove-Item $kept -ErrorAction Ignore
 Set-Culture $lang
 
-'--- a video opens the window'
+'--- a video made lighter from the menu'
 Start-Process $app "--compress `"$dir\film.mp4`""
-try {
-    Check 'it is in the list' ([bool](Find 'film.mp4'))
-    Start-Sleep 1
-    Shot 'compress-files'
-    $test = New-Object Windows.Automation.AndCondition (New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::NameProperty), 'Compresser'), (New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ClassNameProperty), 'Button')
-    [Windows.Automation.AutomationElement]::RootElement.FindFirst('Descendants', $test).GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
-    Check 'the lighter video is made' (WaitFor { Test-Path "$dir\film - *.mp4" } 40)
-    Start-Sleep 1
-    Shot 'compress-done'
-} catch { Check "compress: $_" $false }
+Check 'the lighter video is made' (WaitFor { Test-Path "$dir\film - *.mp4" } 40)
+Start-Sleep 1
 Get-Process Muunna -ErrorAction Ignore | Stop-Process -Force
 
 '--- several files in one'
@@ -208,6 +201,68 @@ try {
     Click 'PDF'
     Check 'the short menu converts' (WaitFor { @(Get-ChildItem $dir).Count -gt $before } 10)
 } catch { Check "short menu: $_" $false }
+
+'--- long work from the menu'
+# FFmpeg makes work that lasts. Installed this late, nothing above sees it.
+try {
+    $slow = "$env:PUBLIC\long"; New-Item -ItemType Directory $slow -Force | Out-Null
+    if (-not (Get-Command ffmpeg -ErrorAction Ignore)) { choco install ffmpeg -y --no-progress | Select-Object -Last 3 }
+    ffmpeg -v error -y -f lavfi -i 'testsrc2=s=1920x1080:r=30:d=60' -c:v libx264 -preset ultrafast "$slow\film.mp4"
+    Check 'a long video to try' (Test-Path "$slow\film.mp4")
+    function Windows { @(Get-Process Muunna -ErrorAction Ignore | Where-Object { $_.MainWindowHandle -ne 0 }).Count }
+    function Press($name) { (Find $name).GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke() }
+    function Made($what) { @(Get-ChildItem $slow -Filter $what -Force).Count }
+
+    Copy-Item samples\guide.md $slow
+    $p = Start-Process $app "--convert pdf $slow\guide.md" -PassThru
+    $seen = 0
+    [void](WaitFor { $script:seen += Windows; $p.HasExited } 10)
+    Check "a small file has no window (seen: $seen)" ($p.HasExited -and $seen -eq 0 -and (Made 'guide*.pdf') -eq 1)
+
+    $t = Get-Date
+    $p = Start-Process $app "--convert webm $slow\film.mp4" -PassThru
+    $come = WaitFor { Windows } 12
+    Check ("a long video opens a window after {0:N1} s" -f ((Get-Date) - $t).TotalSeconds) $come
+    Check 'with its name' ($come -and [bool](Find 'film.mp4'))
+    Start-Sleep 1
+    Shot 'long-video'
+    "      FFmpeg runs $(@(Get-Process ffmpeg -ErrorAction Ignore).Count) times"
+    if ($come) { Press 'Annuler' }
+    Check 'Cancel stops it' ($come -and (WaitFor { -not (Get-Process ffmpeg -ErrorAction Ignore) } 5))
+    Start-Sleep 1
+    Shot 'long-cancelled'
+    "      $(Get-ChildItem $slow -Force)"
+    Check 'and leaves nothing behind' ((Made '*.webm') -eq 0 -and (Made '*.part') -eq 0)
+    Get-Process Muunna, ffmpeg -ErrorAction Ignore | Stop-Process -Force; Start-Sleep 1; Remove-Item "$slow\.*", "$slow\*.webm" -ErrorAction Ignore -Force
+
+    $p = Start-Process $app "--compress $slow\film.mp4" -PassThru
+    $come = WaitFor { Windows } 12
+    Check 'a video made lighter opens it too' ($come -and [bool](Find 'film.mp4'))
+    if ($come) { Press 'Annuler' }
+    Check 'with the same Cancel' ($come -and (WaitFor { -not (Get-Process ffmpeg -ErrorAction Ignore) } 5) -and -not (Start-Sleep 1) -and (Made 'film*') -eq 1 -and (Made '*.part') -eq 0)
+    Get-Process Muunna, ffmpeg -ErrorAction Ignore | Stop-Process -Force; Start-Sleep 1
+
+    # Closed by habit, the window does not take the work with it.
+    $p = Start-Process $app "--convert mkv $slow\film.mp4" -PassThru
+    $come = WaitFor { Windows } 12
+    [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point 0, 0
+    if ($come) { Start-Sleep 1; $p.Refresh(); [void]$p.CloseMainWindow() }
+    Check 'the window can be closed before the end' ($come -and (WaitFor { -not (Windows) } 5) -and (Made 'film.mkv') -eq 0)
+    Check 'the video is made all the same, once' ((WaitFor { $p.HasExited } 90) -and (Made '*.mkv') -eq 1)
+
+    # The full menu starts one program for each file.
+    ffmpeg -v error -y -f lavfi -i 'testsrc2=s=3000x2000:r=1:d=60,noise=alls=30:allf=t' "$slow\photo%02d.png"
+    $n = Made 'photo*.png'
+    Get-ChildItem "$slow\photo*.png" | ForEach-Object { Start-Process $app "--convert webp $($_.FullName)" }
+    $come = WaitFor { Windows } 12
+    Check "a batch of $n files opens a window" $come
+    Start-Sleep 1
+    Shot 'long-batch'
+    Check "one for all ($(Windows))" ((Windows) -eq 1)
+    Check 'each file gives one result' ((WaitFor { (Made 'photo*.webp') -ge $n } 90) -and -not (Start-Sleep 2) -and (Made 'photo*.webp') -eq $n)
+    Shot 'long-batch-done'
+} catch { Check "long work: $_" $false }
+Get-Process Muunna, ffmpeg -ErrorAction Ignore | Stop-Process -Force
 
 Get-ChildItem $dir | ForEach-Object { "      $($_.Name)  $($_.Length)" }
 

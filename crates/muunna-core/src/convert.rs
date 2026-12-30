@@ -295,8 +295,15 @@ fn publishing_to_a_claimed_name_preserves_both_files() {
 
 impl Drop for Pending {
     fn drop(&mut self) {
-        if !self.done {
-            let _ = std::fs::remove_file(&self.tmp);
+        if self.done {
+            return;
+        }
+        // On Windows, a program that was just ended may hold the file a little longer.
+        for _ in 0..50 {
+            match std::fs::remove_file(&self.tmp) {
+                Err(e) if cfg!(windows) && e.kind() != std::io::ErrorKind::NotFound => std::thread::sleep(std::time::Duration::from_millis(20)),
+                _ => break,
+            }
         }
     }
 }
